@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -52,14 +52,18 @@ jobs:
           $stableTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name'
           if ($LASTEXITCODE -ne 0) { throw 'Unable to read archived releases.' }
           $archiveTags = @($stableTags | Where-Object {
-            $_ -match '^installer-v\d{1,6}\.\d{1,6}\.\d{1,6}$' -or
-              ($_ -match '^v\d{1,6}\.\d{1,6}\.\d{1,6}$' -and [version]$_.Substring(1) -ge [version]'0.3.6')
+            $_ -match '^(installer|phone|wear)-v\d{1,6}\.\d{1,6}\.\d{1,6}$' -or
+              ($_ -match '^v\d{1,6}\.\d{1,6}\.\d{1,6}$' -and [version]$_.Substring(1) -ge [version]'0.3.5')
           })
           foreach ($tag in (@($companionTag, $installerTag) + $archiveTags | Select-Object -Unique)) {
             $dir = "artifacts/$tag"
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             gh release download $tag --repo $repo --dir $dir --pattern '*.apk' --pattern '*.rpk' --pattern 'vela-icon-variants.zip' --pattern SHA256SUMS.txt
             if ($LASTEXITCODE -ne 0) { throw "Asset download failed for $tag." }
+            if ($tag -match '^(phone|wear)-') {
+              gh release view $tag --repo $repo --json body --jq '.body' | Set-Content -LiteralPath "$dir/RELEASE-NOTES.md" -Encoding utf8
+              if ($LASTEXITCODE -ne 0) { throw "Unable to read release notes for $tag." }
+            }
           }
           ./scripts/publish-cf-pages.ps1 -CompanionTag $companionTag -InstallerTag $installerTag -ArchiveTags $archiveTags
       - name: Deploy to Cloudflare Pages

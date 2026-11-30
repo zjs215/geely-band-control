@@ -126,6 +126,60 @@ public class GitHubReleaseTest {
     }
 
     @Test
+    public void choosesIndependentWearVersionsPerTargetAndKeepsPhoneAndCompanionSeparate() throws Exception {
+        JSONObject companion = channelRelease("v0.4.4", InstallTarget.values());
+        JSONObject phone = channelRelease("phone-v0.4.11", InstallTarget.PHONE, InstallTarget.WATCH);
+        JSONObject band = channelRelease("wear-v0.4.6", InstallTarget.BAND, InstallTarget.PHONE);
+        JSONObject watch = channelRelease("wear-v0.4.7", InstallTarget.WATCH);
+        JSONObject draft = channelRelease("wear-v0.4.8", InstallTarget.BAND_LITE).put("draft", true);
+        JSONArray rows = new JSONArray().put(watch).put(phone).put(band).put(draft).put(companion);
+        byte[] catalog = new JSONObject().put("releases", rows).toString().getBytes(StandardCharsets.UTF_8);
+        GitHubRelease.Updates updates = GitHubRelease.latestUpdates((url, size, timeout) -> {
+            assertEquals("https://car.otrong.com/updates/latest.json", url);
+            return catalog;
+        });
+        assertEquals("v0.4.4", updates.companion().tag());
+        assertEquals("0.4.11", updates.forTarget(InstallTarget.PHONE).asset(InstallTarget.PHONE).version());
+        assertEquals("wear-v0.4.7", updates.forTarget(InstallTarget.WATCH).tag());
+        assertEquals("wear-v0.4.6", updates.forTarget(InstallTarget.BAND).tag());
+        assertEquals("v0.4.4", updates.forTarget(InstallTarget.BAND_LITE).tag());
+
+        BundledPackages.Package bundled = new BundledPackages.Package(
+                InstallTarget.PHONE.asset, 1024, "0.4.11", 72, "");
+        assertEquals(AppUpdate.Comparison.UPDATE, AppUpdate.compare(bundled,
+                updates.forTarget(InstallTarget.PHONE), InstallTarget.PHONE, new AppUpdate.Installed("0.4.4", 65))
+                .comparison());
+        assertNull(AppUpdate.newerAsset(bundled, updates.forTarget(InstallTarget.PHONE), InstallTarget.PHONE));
+    }
+
+    @Test
+    public void readsLegacyMirrorAndGitHubSplitReleasesWhenCatalogIsMissing() throws Exception {
+        JSONObject companion = channelRelease("v0.4.4", InstallTarget.values());
+        JSONObject phone = channelRelease("phone-v0.4.11", InstallTarget.PHONE);
+        JSONObject badWear = channelRelease("wear-v0.4.9", InstallTarget.BAND);
+        badWear.getJSONArray("assets").getJSONObject(0).remove("digest");
+        GitHubRelease.Updates updates = GitHubRelease.latestUpdates((url, size, timeout) -> {
+            if (url.endsWith("/updates/latest.json")) throw new IOException("catalog unavailable");
+            if (url.equals("https://car.otrong.com/latest.json")) {
+                return companion.toString().getBytes(StandardCharsets.UTF_8);
+            }
+            assertTrue(url.startsWith("https://api.github.com/repos/zjs215/pocket-car-control/releases?"));
+            return new JSONArray().put(phone).put(badWear).toString().getBytes(StandardCharsets.UTF_8);
+        });
+        assertEquals("phone-v0.4.11", updates.forTarget(InstallTarget.PHONE).tag());
+        assertEquals("v0.4.4", updates.forTarget(InstallTarget.BAND).tag());
+    }
+
+    private static JSONObject channelRelease(String tag, InstallTarget... targets) throws Exception {
+        JSONArray assets = new JSONArray();
+        for (InstallTarget target : targets) {
+            assets.put(asset(target.asset).put("browser_download_url",
+                    "https://car.otrong.com/" + tag + "/" + target.asset));
+        }
+        return new JSONObject().put("tag_name", tag).put("assets", assets);
+    }
+
+    @Test
     public void downloadsFromMirrorButChecksGitHubCopyWhenMirrorBytesFailVerification() throws Exception {
         String name = InstallTarget.PHONE.asset;
         String mirror = "https://car.otrong.com/v0.3.2/" + name;

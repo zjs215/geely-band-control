@@ -55,7 +55,7 @@ final class InstallPackages {
                 byte[] bytes = download.bytes();
                 Version version = target.isRpk() ? validateRpk(target, bytes)
                         : validateApk(target, bytes, bundled.verifiedBytes(fallback));
-                if (!asset.tag().equals("v" + version.name)) throw new IOException("发布标签与包内版本不一致");
+                if (!asset.version().equals(version.name)) throw new IOException("发布标签与包内版本不一致");
                 if (version.code < fallback.versionCode()) {
                     throw new IOException("线上包构建号 #" + version.code + " 低于内置包 #" + fallback.versionCode());
                 }

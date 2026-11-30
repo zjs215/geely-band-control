@@ -1,6 +1,7 @@
 ﻿param(
     [string]$BaseUrl = 'https://car.otrong.com',
     [string]$OutputDir,
+    [string]$ArtifactsDir,
     [string]$CompanionTag,
     [string]$InstallerTag,
     [string[]]$ArchiveTags = @()
@@ -8,6 +9,7 @@
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+if (!$ArtifactsDir) { $ArtifactsDir = Join-Path $project 'artifacts' }
 if (!$CompanionTag) {
     $manifest = Get-Content -LiteralPath (Join-Path $project 'band\src\manifest.json') -Raw | ConvertFrom-Json
     $CompanionTag = 'v' + $manifest.versionName
@@ -15,7 +17,7 @@ if (!$CompanionTag) {
 if ($CompanionTag -notmatch '^v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid companion release tag.' }
 $installerName = 'wrist-car-control-installer.apk'
 if (!$InstallerTag) {
-    $bundledInstaller = Join-Path $project "artifacts/$CompanionTag/$installerName"
+    $bundledInstaller = Join-Path $ArtifactsDir "$CompanionTag/$installerName"
     if (!(Test-Path -LiteralPath $bundledInstaller -PathType Leaf)) {
         throw 'Set -InstallerTag to the separately published installer release.'
     }
@@ -30,7 +32,7 @@ if (!$OutputDir) {
 }
 $base = $BaseUrl.TrimEnd('/')
 function Copy-VerifiedRelease([string]$ReleaseTag, [string[]]$Required) {
-    $artifacts = Join-Path $project "artifacts/$ReleaseTag"
+    $artifacts = Join-Path $ArtifactsDir $ReleaseTag
     $versionDir = Join-Path $OutputDir $ReleaseTag
     $checksumFile = Join-Path $artifacts 'SHA256SUMS.txt'
     New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
@@ -74,11 +76,33 @@ if ($InstallerTag -eq $tag) {
     $assets = @($assets | Where-Object { $_.name -in $companionNames })
     $installerAssets = @(Copy-VerifiedRelease $InstallerTag @($installerName) | Where-Object { $_.name -eq $installerName })
 }
+$channelReleases = @()
 foreach ($archiveTag in ($ArchiveTags | Select-Object -Unique)) {
     if ($archiveTag -eq $tag -or $archiveTag -eq $InstallerTag) { continue }
-    if ($archiveTag -notmatch '^(installer-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid archive release tag.' }
-    $required = if ($archiveTag.StartsWith('installer-')) { @($installerName) } else { $companionNames }
-    $null = Copy-VerifiedRelease $archiveTag $required
+    if ($archiveTag -notmatch '^(installer-|phone-|wear-)?v\d{1,6}\.\d{1,6}\.\d{1,6}$') { throw 'Invalid archive release tag.' }
+    $required = switch -Regex ($archiveTag) {
+        '^installer-' { $installerName }
+        '^phone-' { $companionNames[0] }
+        '^v' { $companionNames }
+    }
+    $archivedAssets = @(Copy-VerifiedRelease $archiveTag $required)
+    if ($archiveTag -match '^(phone|wear)-') {
+        $targetNames = if ($archiveTag.StartsWith('phone-')) { $companionNames[0] } else { $companionNames[1..3] }
+        $channelAssets = @($archivedAssets | Where-Object { $_.name -in $targetNames })
+        if ($channelAssets.Count -eq 0) { throw "No compatible packages in $archiveTag" }
+        $notesFile = Join-Path (Join-Path $ArtifactsDir $archiveTag) 'RELEASE-NOTES.md'
+        $channelNotes = if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+            Get-Content -LiteralPath $notesFile -Raw
+        } else { '' }
+        $channelReleases += [ordered]@{
+            tag_name = $archiveTag
+            name = $archiveTag
+            draft = $false
+            prerelease = $false
+            body = $channelNotes
+            assets = $channelAssets
+        }
+    }
 }
 
 $notes = ''
@@ -101,6 +125,32 @@ $release = [ordered]@{
 }
 $latestJson = $release | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $OutputDir 'latest.json'), $latestJson, (New-Object System.Text.UTF8Encoding($false)))
+
+$updateDir = Join-Path $OutputDir 'updates'
+New-Item -ItemType Directory -Path $updateDir -Force | Out-Null
+$byVersion = @(@($release) + $channelReleases | Sort-Object `
+    @{Expression = { [version]($_.tag_name -replace '^(phone-|wear-)?v', '') }; Descending = $true},
+    @{Expression = { $_.tag_name -notmatch '^v' }; Descending = $false})
+$shownAssets = @{}
+foreach ($entry in $byVersion) {
+    foreach ($asset in $entry.assets) {
+        if (!$shownAssets.ContainsKey($asset.name)) {
+            $shownAssets[$asset.name] = @{
+                version = $entry.tag_name -replace '^(phone-|wear-)?v', 'v'
+                tag = $entry.tag_name
+            }
+        }
+    }
+}
+$activeTags = @($shownAssets.Values.tag) + @($tag)
+$catalog = @{ releases = @($byVersion | Where-Object { $_.tag_name -in $activeTags }) }
+[IO.File]::WriteAllText((Join-Path $updateDir 'latest.json'),
+    ($catalog | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+
+function PackageLink([string]$name, [string]$label) {
+    $selected = $shownAssets[$name]
+    return "<li><a href=`"./$($selected.tag)/$name`">$label $($selected.version)</a></li>"
+}
 
 $installerManifestDir = Join-Path $OutputDir 'installer'
 New-Item -ItemType Directory -Path $installerManifestDir -Force | Out-Null
@@ -125,7 +175,7 @@ $indexHtml = @"
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>腕上车控 · 分发镜像 ($tag)</title>
+  <title>口袋车控与腕上车控 · 下载</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; background: #101318; color: #e8edf2; max-width: 640px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }
     a { color: #75dcc2; text-decoration: none; }
@@ -135,18 +185,18 @@ $indexHtml = @"
   </style>
 </head>
 <body>
-  <h1>腕上车控 · $tag</h1>
+  <h1>口袋车控与腕上车控</h1>
   <p>Cloudflare Pages 国内加速分发节点。</p>
   $migrationNote
   <div class="card">
     <ul>
       <li id="installer"><a href="./$InstallerTag/$installerName">车控安装助手 $installerVersion</a></li>
-      <li><a href="./$tag/pocket-car-control.apk">口袋车控手机端 (pocket-car-control.apk)</a></li>
-      <li><a href="./$tag/wrist-car-control-watch.apk">小米 Watch 5 APK (wrist-car-control-watch.apk)</a></li>
-      <li><a href="./$tag/wrist-car-control.rpk">Vela 完整版 RPK (wrist-car-control.rpk)</a></li>
-      <li><a href="./$tag/wrist-car-control-lite.rpk">Vela Lite RPK (wrist-car-control-lite.rpk)</a></li>
+      $(PackageLink $companionNames[0] '口袋车控手机端')
+      $(PackageLink $companionNames[1] '小米 Watch 5 APK')
+      $(PackageLink $companionNames[2] 'Vela 完整版 RPK')
+      $(PackageLink $companionNames[3] 'Vela Lite RPK')
       $iconLink
-      <li><a href="./$tag/SHA256SUMS.txt">手机与穿戴端 SHA-256</a> · <a href="./$InstallerTag/SHA256SUMS.txt">安装助手 SHA-256</a></li>
+      <li><a href="./$($shownAssets[$companionNames[0]].tag)/SHA256SUMS.txt">手机端 SHA-256</a> · <a href="./$tag/SHA256SUMS.txt">配套版 SHA-256</a> · <a href="./$InstallerTag/SHA256SUMS.txt">安装助手 SHA-256</a></li>
       <li><a href="./latest.json">latest.json</a></li>
     </ul>
   </div>

@@ -156,7 +156,8 @@ public final class InstallerActivity extends Activity {
     private TextView releaseNotesBody;
     private LinearLayout selfUpdatePanel;
     private TextView selfUpdateText;
-    private GitHubRelease.Release latestRelease;
+    private GitHubRelease.Updates updates = new GitHubRelease.Updates();
+    private GitHubRelease.Release inlineNotes;
     private GitHubRelease.Asset latestInstaller;
     private boolean checkingRelease;
     private long lastReleaseCheck = -UPDATE_INTERVAL_MS;
@@ -718,7 +719,7 @@ public final class InstallerActivity extends Activity {
 
     private void saveRpk(InstallTarget target, Uri destination) {
         if (packages == null) return;
-        GitHubRelease.Release release = latestRelease;
+        GitHubRelease.Release release = updates.forTarget(target);
         start("正在准备 RPK", "保存失败，请检查所选目录后重试。", 75, operation -> {
             InstallPackages.Selected selected = installPackages.resolve(target, release, operation::report);
             try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
@@ -1028,7 +1029,7 @@ public final class InstallerActivity extends Activity {
         if (bandSession != null && bandSession.isOpen()) {
             BandSession session = bandSession;
             InstallTarget target = selectedWearable.target;
-            GitHubRelease.Release release = latestRelease;
+            GitHubRelease.Release release = updates.forTarget(target);
             bandIdleDeadline = SystemClock.elapsedRealtime() + BAND_IDLE_MS;
             runOperationOn(versionWorker, "正在准备穿戴安装包", 75, false,
                     operation -> installPackages.resolve(target, release, operation::report), selected -> {
@@ -1211,7 +1212,7 @@ public final class InstallerActivity extends Activity {
         }
         WearableProfile profile = selectedWearable;
         InstallTarget target = profile.target;
-        GitHubRelease.Release release = latestRelease;
+        GitHubRelease.Release release = updates.forTarget(target);
         int bondState = device.getBondState();
         observedBand = device;
         observedBandTrace = trace;
@@ -1536,7 +1537,7 @@ public final class InstallerActivity extends Activity {
             String ip = WatchAdb.localIp(value(watchIp));
             int port = WatchAdb.port(value(watchConnectPort));
             String endpoint = watchEndpoint();
-            GitHubRelease.Release release = latestRelease;
+            GitHubRelease.Release release = updates.forTarget(InstallTarget.WATCH);
             watchProbeSequence++;
             watchReading = false;
             runOperation("正在准备手表 APK", 140, false,
@@ -1578,7 +1579,7 @@ public final class InstallerActivity extends Activity {
             openInstallPermission(REQUEST_INSTALL_PERMISSION);
             return;
         }
-        GitHubRelease.Release release = latestRelease;
+        GitHubRelease.Release release = updates.forTarget(InstallTarget.PHONE);
         runOperation("正在准备口袋车控", "未能准备口袋车控安装。请重试。", 65, false, operation -> {
             InstallPackages.Selected selected = installPackages.resolve(InstallTarget.PHONE, release, operation::report);
             AppUpdate.Installed installed = PhoneInstall.installedVersion(this);
@@ -1694,26 +1695,20 @@ public final class InstallerActivity extends Activity {
 
     private void checkForUpdates() {
         long now = SystemClock.elapsedRealtime();
-        long interval = latestRelease == null ? 30_000 : UPDATE_INTERVAL_MS;
+        long interval = updates.isEmpty() ? 30_000 : UPDATE_INTERVAL_MS;
         if (packages == null || checkingRelease || now - lastReleaseCheck < interval) return;
         checkingRelease = true;
         lastReleaseCheck = now;
         refreshUpdates();
         versionWorker.execute(() -> {
-            GitHubRelease.Release release;
-            try {
-                release = GitHubRelease.latestRelease();
-            } catch (IOException unavailable) {
-                release = null;
-            }
-            GitHubRelease.Release result = release;
+            GitHubRelease.Updates result = GitHubRelease.latestUpdates();
             main.post(() -> {
                 if (isDestroyed()) return;
-                latestRelease = result;
+                updates = result;
                 checkingRelease = false;
                 refreshUpdates();
             });
-            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(result);
+            GitHubRelease.Asset installer = GitHubRelease.latestInstaller(result.companion());
             main.post(() -> {
                 if (isDestroyed() || lastReleaseCheck != now) return;
                 latestInstaller = installer;
@@ -1794,31 +1789,33 @@ public final class InstallerActivity extends Activity {
                 : getString(R.string.phone_installed, phone.label()));
         openPhoneButton.setVisibility(phone == null ? View.GONE : View.VISIBLE);
         if (packages == null) return;
+        GitHubRelease.Release visibleRelease = updates.forTarget(visibleUpdateTarget());
         if (checkingRelease) {
             updateSource.setText(R.string.update_checking);
             updateSource.setTextColor(COLOR_SECONDARY);
-        } else if (latestRelease != null) {
-            boolean hasNotes = !latestRelease.body().isEmpty();
+        } else if (visibleRelease != null) {
+            boolean hasNotes = !visibleRelease.body().isEmpty();
             updateSource.setText(getString(hasNotes ? R.string.update_checked_notes : R.string.update_checked,
-                    latestRelease.tag()));
+                    visibleRelease.tag()));
             updateSource.setTextColor(hasNotes ? COLOR_ACCENT : COLOR_SECONDARY);
         } else if (lastReleaseCheck >= 0) {
             updateSource.setText(R.string.update_unavailable);
             updateSource.setTextColor(COLOR_SECONDARY);
         }
 
+        InstallTarget rpk = selectedWearable != null && selectedWearable.target.isRpk()
+                ? selectedWearable.target : InstallTarget.BAND;
+        BundledPackages.Package bundledRpk = rpk.bundled(packages);
         String mac = WearableLog.address(value(address));
         int code = deviceSettings().getInt("bandVersion:" + mac, 0);
         String bandVersion = deviceSettings().getString("bandVersionName:" + mac, "");
-        if (bandVersion.isEmpty() && code == packages.band.versionCode()) bandVersion = packages.band.version();
+        if (bandVersion.isEmpty() && code == bundledRpk.versionCode()) bandVersion = bundledRpk.version();
         AppUpdate.Installed band = code > 0 ? new AppUpdate.Installed(bandVersion, code) : null;
         boolean matchesWatch = watchEndpoint().equals(watchProbeEndpoint);
         AppUpdate.Installed watch = matchesWatch && watchRead ? watchedVersion : null;
 
         AppUpdate phoneResult = showUpdate(InstallTarget.PHONE, phone, phoneUpdate, "");
         boolean phoneHasUpdate = phoneResult.comparison() == AppUpdate.Comparison.UPDATE;
-        InstallTarget rpk = selectedWearable != null && selectedWearable.target.isRpk()
-                ? selectedWearable.target : InstallTarget.BAND;
         AppUpdate bandResult = showUpdate(rpk, band, bandUpdate,
                 band == null ? getString(R.string.band_version_unknown) : getString(R.string.band_version_known, band.label()));
         bandHasUpdate = bandResult.comparison() == AppUpdate.Comparison.UPDATE;
@@ -1849,28 +1846,28 @@ public final class InstallerActivity extends Activity {
 
     private void refreshReleaseNotes(AppUpdate phoneResult, AppUpdate bandResult, AppUpdate watchResult) {
         if (releaseNotesPanel == null) return;
-        if (latestRelease == null || latestRelease.body().isEmpty()) {
+        InstallTarget target = visibleUpdateTarget();
+        if (target == InstallTarget.BAND && selectedWearable == null
+                && !hasOnlineUpdate(bandResult) && hasOnlineUpdate(watchResult)) target = InstallTarget.WATCH;
+        AppUpdate update = switch (target) {
+            case PHONE -> phoneResult;
+            case WATCH -> watchResult;
+            default -> bandResult;
+        };
+        GitHubRelease.Release release = updates.forTarget(target);
+        inlineNotes = hasOnlineUpdate(update) ? release : null;
+        if (inlineNotes == null || inlineNotes.body().isEmpty()) {
             releaseNotesPanel.setVisibility(View.GONE);
             return;
         }
-        boolean wearable = targets != null && targets.getCheckedRadioButtonId() == wearTarget.getId();
-        boolean showInline;
-        if (!wearable) {
-            showInline = hasOnlineUpdate(phoneResult);
-        } else if (selectedWearable == WearableProfile.WATCH_5) {
-            showInline = hasOnlineUpdate(watchResult);
-        } else if (selectedWearable != null && selectedWearable.target.isRpk()) {
-            showInline = hasOnlineUpdate(bandResult);
-        } else {
-            showInline = hasOnlineUpdate(bandResult) || hasOnlineUpdate(watchResult);
-        }
-        if (!showInline) {
-            releaseNotesPanel.setVisibility(View.GONE);
-            return;
-        }
-        releaseNotesTitle.setText(releaseNotesHeading(latestRelease));
-        releaseNotesBody.setText(latestRelease.body());
+        releaseNotesTitle.setText(releaseNotesHeading(inlineNotes));
+        releaseNotesBody.setText(inlineNotes.body());
         releaseNotesPanel.setVisibility(View.VISIBLE);
+    }
+
+    private InstallTarget visibleUpdateTarget() {
+        if (targets == null || targets.getCheckedRadioButtonId() != wearTarget.getId()) return InstallTarget.PHONE;
+        return selectedWearable == null ? InstallTarget.BAND : selectedWearable.target;
     }
 
     private static boolean hasOnlineUpdate(AppUpdate update) {
@@ -1885,14 +1882,15 @@ public final class InstallerActivity extends Activity {
     }
 
     private void showReleaseNotesDialog() {
-        if (latestRelease == null || latestRelease.body().isEmpty()) return;
+        GitHubRelease.Release release = inlineNotes == null ? updates.forTarget(visibleUpdateTarget()) : inlineNotes;
+        if (release == null || release.body().isEmpty()) return;
         ScrollView bodyScroll = new ScrollView(this);
-        TextView detail = text(latestRelease.body(), 14, COLOR_SECONDARY);
+        TextView detail = text(release.body(), 14, COLOR_SECONDARY);
         detail.setTextIsSelectable(true);
         detail.setPadding(dp(22), dp(12), dp(22), dp(8));
         bodyScroll.addView(detail);
         new AlertDialog.Builder(this)
-                .setTitle(releaseNotesHeading(latestRelease))
+                .setTitle(releaseNotesHeading(release))
                 .setView(bodyScroll)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
@@ -1900,7 +1898,7 @@ public final class InstallerActivity extends Activity {
 
     private AppUpdate showUpdate(InstallTarget target, AppUpdate.Installed installed, TextView label, String installedLabel) {
         BundledPackages.Package bundled = target.bundled(packages);
-        AppUpdate update = AppUpdate.compare(bundled, latestRelease, target, installed);
+        AppUpdate update = AppUpdate.compare(bundled, updates.forTarget(target), target, installed);
         String available = getString(update.online() ? R.string.update_online_version : R.string.update_local_version,
                 update.available());
         boolean newer = update.comparison() == AppUpdate.Comparison.UPDATE;

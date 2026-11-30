@@ -26,8 +26,8 @@ android {
         applicationId 'com.otrong.carcontrol.installer'
         minSdk 28
         targetSdk 35
-        versionCode 63
-        versionName '0.4.2'
+        versionCode 65
+        versionName '0.4.4'
     }
 
     sourceSets.main.assets.srcDir assetsDir
@@ -86,7 +86,8 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
                 }
                 def manifest = zip.getInputStream(entry).withCloseable { stream -> new JsonSlurper().parse(stream) }
                 if (manifest.package != phonePackage || !manifest.deviceTypeList?.contains('watch') ||
-                        !manifest.versionName || !(manifest.versionCode instanceof Number) || manifest.versionCode <= 0) {
+                        !(manifest.versionName ==~ /\d{1,6}\.\d{1,6}\.\d{1,6}/) ||
+                        !(manifest.versionCode instanceof Number) || manifest.versionCode <= 0) {
                     throw new GradleException('Incorrect wrist app manifest in ' + name)
                 }
                 return manifest
@@ -94,9 +95,6 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
         }
         def manifest = readRpkManifest(fullRpk, true)
         def lite = readRpkManifest(liteRpk, false)
-        if (lite.versionCode != manifest.versionCode || lite.versionName != manifest.versionName) {
-            throw new GradleException('Full and Lite RPK versions must match')
-        }
 
         def suffix = System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''
         def versionDir = new File(android.sdkDirectory, 'build-tools/' + android.buildToolsVersion)
@@ -112,7 +110,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
         if (!details.find() || details.group(1) != watchPackage ||
                 !watchManifest.contains('android.hardware.type.watch') ||
                 !watchManifest.contains('com.otrong.carcontrol.watch.WatchActivity') ||
-                details.group(2) != manifest.versionCode.toString() || details.group(3) != manifest.versionName) {
+                details.group(2).toLong() <= 0 || !(details.group(3) ==~ /\d{1,6}\.\d{1,6}\.\d{1,6}/)) {
             throw new GradleException('wrist-car-control-watch.apk must be the wrist app APK')
         }
         def phoneBadging = providers.exec {
@@ -125,7 +123,7 @@ def prepareWearableAssets = tasks.register('prepareWearableAssets') {
         if (!phoneDetails.find() || phoneDetails.group(1) != phonePackage ||
                 !phoneManifest.contains('com.otrong.carcontrol.phone.MainActivity') ||
                 phoneManifest.contains('android.hardware.type.watch') ||
-                phoneDetails.group(2) != manifest.versionCode.toString() || phoneDetails.group(3) != manifest.versionName) {
+                phoneDetails.group(2).toLong() <= 0 || !(phoneDetails.group(3) ==~ /\d{1,6}\.\d{1,6}\.\d{1,6}/)) {
             throw new GradleException('pocket-car-control.apk must be the phone app APK')
         }
         metadata.setProperty('phone.version', phoneDetails.group(3))

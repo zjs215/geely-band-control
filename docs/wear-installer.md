@@ -59,6 +59,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps
 
 `-PackageDirectory` 可指定要内置的手机和穿戴安装包目录。脚本验证四个包的版本、目标包名和 SHA-256，然后按 `android/installer/build.gradle` 中的安装助手版本输出 `artifacts/installer-v<版本>/wrist-car-control-installer.apk` 和 `SHA256SUMS.txt`。覆盖安装要求包名和签名匹配。蓝牙及无线安装流程需用对应真机核验。
 
-手机和穿戴端使用 `v<版本>` 发布。安装助手有改动时再更新自身的 `versionName` 和 `versionCode`，用 `installer-v<版本>` 单独发布 APK 和校验文件。在 GitHub 发布安装助手时使用 `--latest=false`，仓库默认稳定版继续指向手机和穿戴端。安装助手通过镜像的 `/installer/latest.json` 检查自身更新，镜像不可用时查询 GitHub 的安装助手标签。从旧包名迁移时需先手动安装新助手，再使用它的内置包。
+配套版使用 `v<版本>`。单独更新手机端时用 `phone-v<版本>`，单独更新穿戴端时用 `wear-v<版本>`，只上传本次更新的设备安装包及校验文件。助手从镜像的 `/updates/latest.json` 分别查找手机、Watch 5、Vela 完整版和 Lite 的稳定包。更新索引不可用时读取配套版与 GitHub 的分端发布。
+
+安装助手本身有改动时更新它的 `versionName` 和 `versionCode`，用 `installer-v<版本>` 发布 APK 和校验文件。独立发布使用 `--latest=false`，配套版继续供旧助手读取。助手从镜像的 `/installer/latest.json` 检查自身更新，镜像不可用时查询 GitHub 的安装助手标签。从旧包名迁移时需先手动安装新助手，再使用它的内置包。
 
 手环路径参考 [minstall v0.2.0](https://github.com/HyperionD/minstall/tree/v0.2.0)。手表路径使用 [libadb-android-bc 3.5.1](https://github.com/osservatorionessuno/libadb-android-bc/tree/3.5.1)。

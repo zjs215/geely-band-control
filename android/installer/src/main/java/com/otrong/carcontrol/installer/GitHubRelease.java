@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -21,9 +22,12 @@ final class GitHubRelease {
     private static final String API = "https://api.github.com/repos" + REPO;
     private static final String MIRROR_BASE = "https://car.otrong.com";
     private static final String MIRROR_LATEST = MIRROR_BASE + "/latest.json";
+    private static final String MIRROR_UPDATES = MIRROR_BASE + "/updates/latest.json";
     private static final String MIRROR_INSTALLER_LATEST = MIRROR_BASE + "/installer/latest.json";
     private static final String LATEST = API + "/releases/latest";
     private static final String INSTALLER_TAG_PREFIX = "installer-v";
+    private static final String PHONE_TAG_PREFIX = "phone-v";
+    private static final String WEAR_TAG_PREFIX = "wear-v";
     private static final String INSTALLER_REF_PREFIX = "refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String INSTALLER_REFS = API + "/git/matching-refs/tags/" + INSTALLER_TAG_PREFIX;
     private static final String DOWNLOAD = "https://github.com" + REPO + "/releases/download/";
@@ -43,6 +47,77 @@ final class GitHubRelease {
 
     interface Fetch {
         byte[] get(String url, int maxSize, int timeoutSeconds) throws IOException;
+    }
+
+    static final class Updates {
+        private final EnumMap<InstallTarget, Release> releases = new EnumMap<>(InstallTarget.class);
+        private Release companion;
+
+        Release forTarget(InstallTarget target) { return releases.get(target); }
+        Release companion() { return companion; }
+        boolean isEmpty() { return releases.isEmpty(); }
+
+        private void add(Release release) {
+            if (release.tag().startsWith("v") && (companion == null || newer(release, companion))) {
+                companion = release;
+            }
+            for (InstallTarget target : InstallTarget.values()) {
+                try {
+                    release.asset(target);
+                    Release current = releases.get(target);
+                    if (current == null || newer(release, current)) releases.put(target, release);
+                } catch (IOException unavailable) {
+                    // A partial release only replaces targets with a usable asset.
+                }
+            }
+        }
+
+        private static boolean newer(Release first, Release second) {
+            return compareVersions(versionOf(first.tag()), versionOf(second.tag())) > 0;
+        }
+    }
+
+    static Updates latestUpdates() { return latestUpdates(GitHubRelease::get); }
+
+    static Updates latestUpdates(Fetch fetch) {
+        Updates updates = new Updates();
+        try {
+            JSONObject catalog = new JSONObject(new String(
+                    fetch.get(MIRROR_UPDATES, 512 * 1024, METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8));
+            addReleases(updates, catalog.getJSONArray("releases"), false);
+            if (updates.companion() != null && !updates.isEmpty()) return updates;
+        } catch (IOException | JSONException unavailable) {
+            // Read the established companion feed and independent GitHub releases below.
+        }
+        if (Thread.currentThread().isInterrupted()) return updates;
+        try {
+            updates.add(latestRelease(fetch));
+        } catch (IOException unavailable) {
+            // Independent releases can still supply updates when the companion feed is unavailable.
+        }
+        if (Thread.currentThread().isInterrupted()) return updates;
+        try {
+            addReleases(updates, new JSONArray(new String(fetch.get(API + "/releases?per_page=50",
+                    1024 * 1024, METADATA_TIMEOUT_SECONDS), StandardCharsets.UTF_8)), true);
+        } catch (IOException | JSONException unavailable) {
+            // Keep the companion packages when the independent channels cannot be read.
+        }
+        return updates;
+    }
+
+    private static void addReleases(Updates updates, JSONArray releases, boolean independentOnly) {
+        for (int index = 0; index < releases.length(); index++) {
+            JSONObject item = releases.optJSONObject(index);
+            if (item == null) continue;
+            String tag = item.optString("tag_name");
+            boolean independent = tag.startsWith(PHONE_TAG_PREFIX) || tag.startsWith(WEAR_TAG_PREFIX);
+            if (!independent && (independentOnly || !tag.startsWith("v"))) continue;
+            try {
+                updates.add(parse(item));
+            } catch (IOException | JSONException invalid) {
+                // An unpublished or malformed item does not hide other published releases.
+            }
+        }
     }
 
     static Release latestRelease() throws IOException {
@@ -132,18 +207,20 @@ final class GitHubRelease {
 
     static Release parse(String json) throws IOException {
         try {
-            JSONObject release = new JSONObject(json);
-            String tag = release.getString("tag_name");
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")
-                    || !isVersion(versionOf(tag))) {
-                throw new IOException("暂无可用的线上稳定版");
-            }
-            String name = release.optString("name", "").trim();
-            String body = formatNotes(release.optString("body", ""));
-            return new Release(tag, name, body, release.getJSONArray("assets"));
+            return parse(new JSONObject(json));
         } catch (JSONException invalid) {
             throw new IOException("无法读取线上发布信息", invalid);
         }
+    }
+
+    private static Release parse(JSONObject release) throws IOException, JSONException {
+        String tag = release.getString("tag_name");
+        if (release.optBoolean("draft") || release.optBoolean("prerelease") || !isVersion(versionOf(tag))) {
+            throw new IOException("暂无可用的线上稳定版");
+        }
+        String name = release.optString("name", "").trim();
+        String body = formatNotes(release.optString("body", ""));
+        return new Release(tag, name, body, release.getJSONArray("assets"));
     }
 
     static String formatNotes(String raw) {
@@ -188,11 +265,16 @@ final class GitHubRelease {
         }
 
         Asset asset(InstallTarget target) throws IOException {
-            if (!tag.startsWith("v")) throw new IOException("该发布仅提供安装助手");
+            boolean eligible = tag.startsWith("v")
+                    || (target == InstallTarget.PHONE ? tag.startsWith(PHONE_TAG_PREFIX) : tag.startsWith(WEAR_TAG_PREFIX));
+            if (!eligible) throw new IOException("该发布不包含此设备");
             return assetByNames(target.asset, target.previousAsset);
         }
 
         Asset installerAsset() throws IOException {
+            if (!tag.startsWith("v") && !tag.startsWith(INSTALLER_TAG_PREFIX)) {
+                throw new IOException("该发布不包含安装助手");
+            }
             return assetByNames(INSTALLER_ASSET);
         }
 
@@ -252,6 +334,8 @@ final class GitHubRelease {
 
     private static String versionOf(String tag) {
         if (tag.startsWith(INSTALLER_TAG_PREFIX)) return tag.substring(INSTALLER_TAG_PREFIX.length());
+        if (tag.startsWith(PHONE_TAG_PREFIX)) return tag.substring(PHONE_TAG_PREFIX.length());
+        if (tag.startsWith(WEAR_TAG_PREFIX)) return tag.substring(WEAR_TAG_PREFIX.length());
         return tag.startsWith("v") ? tag.substring(1) : "";
     }
 
