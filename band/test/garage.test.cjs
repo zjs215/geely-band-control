@@ -608,6 +608,20 @@ test('Galaxy and Lynk keep loading and unknown slots in place and cannot prepare
   }
 })
 
+test('Deepal keeps its brand and sends the official window toggle without a direction', () => {
+  const link = start()
+  link.hello({ brand: 'DEEPAL' })
+  link.reply({ brand: 'DEEPAL', mapped: ['window_toggle'], available: ['window_toggle'] })
+  assert.equal(link.page.brand, 'DEEPAL')
+  assert.equal(link.page.brandName(), '深蓝汽车')
+  const tile = link.page.displayRows.flatMap(row => [row.first, row.second]).find(item => item.id === 'window_toggle')
+  assert.equal(tile.displayLabel, '车窗')
+  assert.match(tile.icon, /window_open\.png$/)
+  link.page.select('window_toggle')
+  assert.equal(link.sent.at(-1).data.action, 'window_toggle')
+  assert.equal(link.sent.at(-1).data.direction, undefined)
+})
+
 test('a compact execution acknowledgment shows the result while a separate request reads vehicle state', () => {
   for (const status of ['dispatched', 'unknown']) {
     const link = start()

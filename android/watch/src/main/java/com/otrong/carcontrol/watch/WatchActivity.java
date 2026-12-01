@@ -1348,7 +1348,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private void showDefaultCarImage() {
-        showCarBitmap("ZEEKR".equals(brand) ? null : assetBitmap("starshine-8.png"));
+        showCarBitmap("ZEEKR".equals(brand) || "DEEPAL".equals(brand) ? null : assetBitmap("starshine-8.png"));
     }
 
     private void loadCachedCarImage() {
@@ -1395,7 +1395,8 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
     }
 
     private static String normalizeBrand(String value) {
-        return "LYNKCO".equals(value) || "GEELY".equals(value) || "ZEEKR".equals(value) ? value : "GALAXY";
+        return "LYNKCO".equals(value) || "GEELY".equals(value) || "ZEEKR".equals(value)
+                || "DEEPAL".equals(value) ? value : "GALAXY";
     }
 
     private String brandName() {
@@ -1403,6 +1404,7 @@ public final class WatchActivity extends Activity implements BluetoothPhoneClien
             case "LYNKCO" -> "领克";
             case "GEELY" -> "吉利汽车";
             case "ZEEKR" -> "极氪";
+            case "DEEPAL" -> "深蓝汽车";
             default -> "银河";
         };
     }

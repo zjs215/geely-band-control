@@ -17,6 +17,7 @@ const ACTIONS = [
   ['trunk', '后备箱'],
   ['find', '寻车'],
   ['window_open', '窗全开'],
+  ['window_toggle', '车窗'],
   ['heat', '快升温'],
   ['cool', '快降温'],
   ['purify', '净化'],
@@ -2025,11 +2026,12 @@ export function createGaragePage(options = {}) {
   },
 
   normalizeBrand(value) {
-    return value === 'LYNKCO' || value === 'GEELY' || value === 'ZEEKR' ? value : 'GALAXY'
+    return value === 'LYNKCO' || value === 'GEELY' || value === 'ZEEKR' || value === 'DEEPAL' ? value : 'GALAXY'
   },
 
   brandName() {
     if (this.brand === 'ZEEKR') return '极氪'
+    if (this.brand === 'DEEPAL') return '深蓝汽车'
     return this.brand === 'LYNKCO' ? '领克' : this.brand === 'GEELY' ? '吉利汽车' : '银河'
   },
 

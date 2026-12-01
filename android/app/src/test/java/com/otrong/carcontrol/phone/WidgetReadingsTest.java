@@ -12,6 +12,30 @@ public final class WidgetReadingsTest {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final long NOW = Instant.parse("2026-11-24T01:16:00Z").toEpochMilli();
 
+    @Test public void deepalPreservesSeparateRangesAndUsesTheVisibleClock() {
+        long afternoon = Instant.parse("2026-12-01T09:00:00Z").toEpochMilli();
+        VehicleStatus status = WidgetReadings.parse(BrandConfig.DEEPAL, distance("", ""),
+                energy("119", "km", 64), energy("129", "km", null), "", "16:54", afternoon, SHANGHAI);
+        assertNull(status.totalKm());
+        assertEquals(Integer.valueOf(119), status.electricKm());
+        assertEquals(Integer.valueOf(129), status.fuelKm());
+        assertEquals(afternoon - 6 * 60_000, status.updatedAt());
+        assertEquals("16:54", status.updatedLabel());
+    }
+
+    @Test public void deepalRejectsPlaceholdersAndSupportsAnUpdateBeforeMidnight() {
+        long midnight = Instant.parse("2026-11-30T16:01:00Z").toEpochMilli();
+        assertEquals(VehicleStatus.EMPTY, WidgetReadings.parse(BrandConfig.DEEPAL, distance("", ""),
+                energy("--", "km", null), energy("--", "km", null), "", "--:--", midnight, SHANGHAI));
+        assertEquals(VehicleStatus.EMPTY, WidgetReadings.parse(BrandConfig.DEEPAL, distance("", ""),
+                energy("17", "km", null), energy("", "", null), "", "25:04", midnight, SHANGHAI));
+        VehicleStatus status = WidgetReadings.parse(BrandConfig.DEEPAL, distance("", ""),
+                energy("0", "km", 0), energy("", "", null), "", "23:59", midnight, SHANGHAI);
+        assertEquals(midnight - 120_000, status.updatedAt());
+        assertEquals(Integer.valueOf(0), status.electricKm());
+        assertNull(status.fuelKm());
+    }
+
     @Test public void zeekrRequiresAProviderTimeAndPreservesExplicitUnits() {
         assertEquals(VehicleStatus.EMPTY, WidgetReadings.parse(BrandConfig.ZEEKR, distance("277", "km"),
                 energy("666", "km", null), energy("666", "km", null), "", "", NOW, SHANGHAI));

@@ -69,14 +69,14 @@ public final class MiHomeVoiceTest {
         assertNull(MiHomeVoice.match(TEST.code, "LYNKCO_V1:TEST", null));
     }
 
-    @Test public void everyCarActionHasAnExactVoiceCode() {
+    @Test public void everyGalaxyCarActionHasAnExactVoiceCode() {
         EnumSet<CarAction> mapped = EnumSet.noneOf(CarAction.class);
         for (MiHomeVoice.Command command : MiHomeVoice.commands("GALAXY_V1")) {
             assertEquals(command, MiHomeVoice.match(command.code, null, null).command());
             if (command.action != null) mapped.add(command.action);
         }
         EnumSet<CarAction> galaxy = EnumSet.allOf(CarAction.class);
-        galaxy.removeIf(action -> action.id.startsWith("lynk_"));
+        galaxy.removeIf(action -> action.id.startsWith("lynk_") || action == CarAction.WINDOW_TOGGLE);
         assertEquals(galaxy, mapped);
         assertEquals(13, MiHomeVoice.commands("GALAXY_V1").length);
     }

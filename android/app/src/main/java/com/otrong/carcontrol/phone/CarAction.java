@@ -7,6 +7,7 @@ enum CarAction {
     TRUNK("trunk", "后备箱"),
     FIND("find", "寻车"),
     WINDOW_OPEN("window_open", "车窗全开"),
+    WINDOW_TOGGLE("window_toggle", "切换车窗"),
     HEAT("heat", "极速升温"),
     COOL("cool", "极速降温"),
     PURIFY("purify", "净化"),

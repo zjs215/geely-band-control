@@ -272,6 +272,7 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException unavailable) {
             // The official app may be missing or have been removed since the last load.
         }
+        if (brand == BrandConfig.DEEPAL) return getDrawable(android.R.drawable.ic_menu_directions);
         return getDrawable(brand == BrandConfig.GEELY ? R.drawable.ic_brand_geely : R.drawable.ic_brand_galaxy);
     }
 

@@ -76,7 +76,8 @@ final class WidgetTree {
     }
 
     VehicleStatus read(View root, long now, ZoneId zone) {
-        if (loading(root) || showsZeekrGuest(root)) return VehicleStatus.EMPTY;
+        if (loading(root) || showsGuest(root)) return VehicleStatus.EMPTY;
+        if (config == BrandConfig.DEEPAL) return readDeepal(root, now, zone);
         View mileage = named(root, config.mileage);
         View alarm = named(root, config.alarm);
         View motion = named(alarm, config.motion);
@@ -85,6 +86,26 @@ final class WidgetTree {
                 energy(root, config.electric, config.electricBar),
                 energy(root, config.oil, config.oilBar),
                 text(motion), text(named(root, config.time)), now, zone);
+    }
+
+    private VehicleStatus readDeepal(View root, long now, ZoneId zone) {
+        WidgetReadings.Distance electric = distance(root, "tvWidgetPowerMileage", "tvWidgetPowerMileageUnit");
+        WidgetReadings.Distance oil = distance(root, config.oil, "tvWidgetOilAmountUnit");
+        View charging = named(root, "llWidgetCharge");
+        Integer percent = distance(charging, "tvWidgetChargePercent", "tvWidgetChargePercentUnit").percent();
+        if (percent == null) {
+            percent = distance(root, "tvWidgetPowerPercent", "tvWidgetPowerPercentUnit").percent();
+        }
+        if (percent == null && electric.kilometers() != null) {
+            View battery = named(root, config.electricBar);
+            percent = progressPercent(unique(battery,
+                    view -> view instanceof ProgressBar && config.energyBars.contains(resource(view))));
+        }
+        String motion = text(named(root, config.motion));
+        if (motion.isEmpty()) motion = text(named(charging, "tvWidgetChargeTime"));
+        return WidgetReadings.parse(config, new WidgetReadings.Distance("", ""),
+                new WidgetReadings.Energy(electric, percent), new WidgetReadings.Energy(oil, oil.percent()),
+                motion, text(named(root, config.time)), now, zone);
     }
 
     boolean loading(View root) {
@@ -159,7 +180,7 @@ final class WidgetTree {
 
     List<Button> buttons(ViewGroup root, String providerVersion, boolean controlsReady, WidgetIcons icons) {
         List<Button> buttons = new ArrayList<>();
-        if (confirmationVisible(root) || showsZeekrGuest(root)) return buttons;
+        if (confirmationVisible(root) || showsGuest(root)) return buttons;
 
         View settings = config == BrandConfig.ZEEKR
                 ? unique(root, view -> (config.settings.equals(resource(view)) || "iv_widget_setting".equals(resource(view)))
@@ -330,7 +351,10 @@ final class WidgetTree {
         return named(root, config.confirm) != null;
     }
 
-    boolean showsZeekrGuest(View root) {
+    boolean showsGuest(View root) {
+        if (config == BrandConfig.DEEPAL) {
+            return named(root, "flNotLoginView") != null || named(root, "rlLoginView") == null;
+        }
         return config == BrandConfig.ZEEKR
                 && (named(root, "fl_visitor") != null || named(root, config.mileage) == null);
     }
@@ -338,6 +362,10 @@ final class WidgetTree {
 
     ImageView vehicleImage(ViewGroup root) {
         if (root == null || root.getWidth() <= 0 || root.getHeight() <= 0) return null;
+        if (config == BrandConfig.DEEPAL) {
+            View car = named(root, "ivWidgetCarPic");
+            return car instanceof ImageView image && image.getDrawable() != null ? image : null;
+        }
         if (config == BrandConfig.ZEEKR) {
             View car = named(root, "iv_vehicle_image");
             return car instanceof ImageView image && image.getDrawable() != null ? image : null;

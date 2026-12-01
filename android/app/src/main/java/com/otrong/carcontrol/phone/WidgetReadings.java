@@ -3,6 +3,7 @@ package com.otrong.carcontrol.phone;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -11,6 +12,7 @@ final class WidgetReadings {
     private static final Pattern RANGE = Pattern.compile(
             "(\\d{1,3}(?:,\\d{3})|\\d{1,5})\\s*(?:km|㎞|公里)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PERCENT = Pattern.compile("(\\d{1,3})\\s*%");
+    private static final Pattern CLOCK_TIME = Pattern.compile("(\\d{1,2}):(\\d{2})");
     private static final Pattern UPDATED = Pattern.compile(
             "(?:(\\d{4})[-/年])?(\\d{1,2})[-/月](\\d{1,2})(?:\\s*日\\s*|\\s+)"
                     + "(凌晨|上午|早上|中午|下午|傍晚|晚上)?\\s*(\\d{1,2}):(\\d{2})(?:\\s*(AM|PM))?",
@@ -54,6 +56,9 @@ final class WidgetReadings {
         String label = updateLabel.trim();
         Matcher time = UPDATED.matcher(label);
         long updatedAt = time.find() ? parseTime(time, receivedAt, zone) : 0;
+        if (updatedAt == 0 && config == BrandConfig.DEEPAL) {
+            updatedAt = parseClockTime(label, receivedAt, zone);
+        }
         if (updatedAt == 0) return VehicleStatus.EMPTY;
 
         Integer totalKm = total.kilometers();
@@ -78,6 +83,20 @@ final class WidgetReadings {
         }
         return new VehicleStatus(totalKm, electricKm, fuelKm, electricPercent, fuel.percent(),
                 motion.trim(), updatedAt, label);
+    }
+
+    private static long parseClockTime(String label, long now, ZoneId zone) {
+        Matcher time = CLOCK_TIME.matcher(label);
+        if (!time.matches()) return 0;
+        LocalDateTime current = LocalDateTime.ofInstant(Instant.ofEpochMilli(now), zone);
+        try {
+            LocalTime reported = LocalTime.of(Integer.parseInt(time.group(1)), Integer.parseInt(time.group(2)));
+            LocalDateTime value = current.toLocalDate().atTime(reported);
+            if (value.isAfter(current.plusMinutes(2))) value = value.minusDays(1);
+            return value.atZone(zone).toInstant().toEpochMilli();
+        } catch (DateTimeException invalid) {
+            return 0;
+        }
     }
 
     private static long parseTime(Matcher time, long now, ZoneId zone) {

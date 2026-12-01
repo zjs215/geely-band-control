@@ -6,13 +6,14 @@ import java.util.stream.Collectors;
 
 /** Resource and host identities for the supported official widgets. */
 final class BrandConfig {
-    enum Brand { GALAXY, LYNKCO, GEELY, ZEEKR }
+    enum Brand { GALAXY, LYNKCO, GEELY, ZEEKR, DEEPAL }
     enum SlotMode { DYNAMIC, CONFIGURABLE }
     static final String GALAXY_NAMESPACE = "GALAXY_V1";
     static final BrandConfig GALAXY = new BrandConfig(Brand.GALAXY);
     static final BrandConfig LYNKCO = new BrandConfig(Brand.LYNKCO);
     static final BrandConfig GEELY = new BrandConfig(Brand.GEELY);
     static final BrandConfig ZEEKR = new BrandConfig(Brand.ZEEKR);
+    static final BrandConfig DEEPAL = new BrandConfig(Brand.DEEPAL);
     final Brand brand;
     final String name;
     final String appName;
@@ -52,6 +53,50 @@ final class BrandConfig {
     final String namespace;
     private BrandConfig(Brand brand) {
         this.brand = brand;
+        if (brand == Brand.DEEPAL) {
+            name = "深蓝汽车";
+            appName = name;
+            slotMode = SlotMode.DYNAMIC;
+            heightDp = 155;
+            hostId = 0x4450;
+            cardsKey = "deepalWidgetCards";
+            slotModels = List.of(new Slot("llCarFirstBtn", "ivCarFirstBtn", "pbCarFirstBtn"),
+                    new Slot("llCarSecondBtn", "ivCarSecondBtn", "pbCarSecondBtn"),
+                    new Slot("llCarThirdBtn", "ivCarThirdBtn", "pbCarThirdBtn"),
+                    new Slot("llCarFourthBtn", "ivCarFourthBtn", "pbCarFourthBtn"));
+            slots = Collections.unmodifiableList(slotModels.stream().map(Slot::container).collect(Collectors.toList()));
+            energyBars = List.of("pbWidgetBattery", "pbWidgetBatteryLow", "pbWidgetBatteryV2G");
+            loading = List.of("pbWidgetProgress");
+            packageName = "deepal.com.cn.app";
+            provider = "deepal.com.cn.carwidget.CarAppWidgetMedium";
+            normalLayout = "car_app_widget_medium";
+            setupLayout = null;
+            unavailableLayout = null;
+            settings = "imgWidgetSetting";
+            refresh = "llWidgetTime";
+            refreshViews = List.of(refresh, "tvWidgetTime", "imgDefaultRefresh");
+            confirm = null;
+            accept = null;
+            cancel = null;
+            confirmTitle = null;
+            mileage = "llWidgetMileage";
+            mileageValue = null;
+            mileageUnit = null;
+            electric = "llWidgetPowerMileage";
+            electricBar = "flWidgetBattery";
+            oil = "tvWidgetOilAmount";
+            oilBar = null;
+            alarm = null;
+            motion = "tvMainInfo";
+            time = "tvWidgetTime";
+            energyValue = null;
+            energyUnit = null;
+            slotLoading = null;
+            slotIcon = null;
+            iconPrefix = "icon_widget_car_";
+            namespace = "DEEPAL_V1";
+            return;
+        }
         if (brand == Brand.ZEEKR) {
             name = "极氪";
             appName = name;
@@ -119,7 +164,7 @@ final class BrandConfig {
             case LYNKCO -> "com.lynkco.vehicle.widget.ListWidgetProvider";
             case GEELY -> "com.geely.consumer.carcontrol.widget.appwidget.Wg_Middle";
             case GALAXY -> "com.geely.galaxy.car.weight.appwidget.WgProviderMiddle";
-            case ZEEKR -> throw new AssertionError(brand);
+            case ZEEKR, DEEPAL -> throw new AssertionError(brand);
         };
         normalLayout = lynk ? "layout_widget" : "wg_middle_normal";
         setupLayout = lynk ? null : geely ? "wg_middle_unbound" : "wg_middle_init";
@@ -149,7 +194,13 @@ final class BrandConfig {
         iconPrefix = lynk ? null : geely ? "wg_" : "car_wg_funicon_";
         namespace = lynk ? "LYNKCO_V1" : geely ? "GEELY_V1" : GALAXY_NAMESPACE;
     }
-    boolean recognizedIconsOnly() { return this == GEELY || this == ZEEKR; }
+    boolean recognizedIconsOnly() { return this == GEELY || this == ZEEKR || this == DEEPAL; }
+
+    boolean isNormalLayout(String layout) {
+        return normalLayout.equals(layout) || this == DEEPAL
+                && ("night_car_app_widget_medium".equals(layout)
+                || "follow_system_car_app_widget_medium".equals(layout));
+    }
 
     Slot slot(String container) { return slotModels.stream().filter(slot -> slot.container().equals(container)).findFirst().orElse(null); }
     static List<BrandConfig> options() { return ModuleRegistry.BRAND_CONFIGS; }

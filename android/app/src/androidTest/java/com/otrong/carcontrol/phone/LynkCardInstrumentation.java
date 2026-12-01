@@ -34,11 +34,13 @@ public final class LynkCardInstrumentation extends Instrumentation {
     private final WidgetTree tree = new WidgetTree(BRAND);
     private final WidgetIcons icons = new WidgetIcons(BRAND);
     private boolean requireOfficial;
+    private boolean deepal;
     private Bundle themeSmoke;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         requireOfficial = arguments != null && "true".equals(arguments.getString("requireOfficial"));
+        deepal = arguments != null && "true".equals(arguments.getString("deepal"));
         if (arguments != null && arguments.containsKey("theme")) themeSmoke = arguments;
         start();
     }
@@ -57,7 +59,8 @@ public final class LynkCardInstrumentation extends Instrumentation {
             }
             return;
         }
-        FutureTask<String> check = new FutureTask<>(this::exerciseCards);
+        FutureTask<String> check = new FutureTask<>(() ->
+                deepal ? DeepalCardSmoke.exercise(getTargetContext()) : exerciseCards());
         runOnMainSync(check);
         try {
             result.putString("stream", "\n" + check.get() + "\n");

@@ -287,7 +287,7 @@ class GalaxyWidgets implements BrandAdapter {
 
     boolean showsSetup(Card card) {
         return cards.get(card.id) == card && (card.view.layout.equals(config.setupLayout)
-                || hasNormalLayout(card) && tree.showsZeekrGuest(card.view));
+                || hasNormalLayout(card) && tree.showsGuest(card.view));
     }
 
     boolean showsUnavailable(Card card) {
@@ -351,7 +351,7 @@ class GalaxyWidgets implements BrandAdapter {
     CarImage.Packaged carImage() {
         Card card = primary();
         if (card == null || !hasNormalLayout(card) || tree.loading(card.view)
-                || config == BrandConfig.ZEEKR && !card.validReading) return null;
+                || (config == BrandConfig.ZEEKR || config == BrandConfig.DEEPAL) && !card.validReading) return null;
         if (card.carImageRevision != card.view.revision) {
             layoutForScan(card);
             var view = tree.vehicleImage(card.view);
@@ -419,7 +419,7 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     private boolean hasNormalLayout(Card card) {
-        return cards.get(card.id) == card && config.normalLayout.equals(card.view.layout);
+        return cards.get(card.id) == card && config.isNormalLayout(card.view.layout);
     }
 
     private void recordReading(Card card) {
@@ -435,7 +435,8 @@ class GalaxyWidgets implements BrandAdapter {
         }
         boolean responding = refresh != null && refresh.card == card && card.view.revision > refresh.revision;
         boolean normal = hasNormalLayout(card);
-        if (responding && config == BrandConfig.GALAXY && normal && tree.loading(card.view)) {
+        if (responding && (config == BrandConfig.GALAXY || config == BrandConfig.DEEPAL)
+                && normal && tree.loading(card.view)) {
             refresh.sawLoading = true;
         }
         VehicleStatus update = normal ? tree.read(card.view, System.currentTimeMillis(), ZoneId.systemDefault())

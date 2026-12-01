@@ -4,7 +4,10 @@ import android.annotation.SuppressLint;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.widget.ImageView;
 
@@ -14,6 +17,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 final class WidgetIcons {
+    private static final int DEEPAL_ICON_SIZE = 48;
     record Match(CarAction action, String lockState, ControlDirection direction) {
         Match(CarAction action, String lockState) {
             this(action, lockState, null);
@@ -30,7 +34,8 @@ final class WidgetIcons {
 
     Match identify(ImageView image, String version) {
         if (config.iconPrefix == null) return null;
-        if (!(image.getDrawable() instanceof BitmapDrawable drawable)) return null;
+        Drawable drawable = image.getDrawable();
+        if (drawable == null || config != BrandConfig.DEEPAL && !(drawable instanceof BitmapDrawable)) return null;
         Resources resources = image.getResources();
         int density = resources.getDisplayMetrics().densityDpi;
         Catalog catalog = catalogs.get(resources);
@@ -38,8 +43,16 @@ final class WidgetIcons {
             catalog = new Catalog(version, density, load(resources));
             catalogs.put(resources, catalog);
         }
-        Bitmap bitmap = drawable.getBitmap();
+        Bitmap bitmap = config == BrandConfig.DEEPAL ? renderIcon(drawable) : ((BitmapDrawable) drawable).getBitmap();
         if (bitmap == null || bitmap.isRecycled()) return null;
+        try {
+            return uniqueMatch(bitmap, catalog);
+        } finally {
+            if (config == BrandConfig.DEEPAL) bitmap.recycle();
+        }
+    }
+
+    private static Match uniqueMatch(Bitmap bitmap, Catalog catalog) {
         Match match = null;
         for (Icon icon : catalog.icons()) {
             if (!bitmap.sameAs(icon.bitmap())) continue;
@@ -51,6 +64,15 @@ final class WidgetIcons {
 
     private List<Icon> load(Resources resources) {
         List<Icon> icons = new ArrayList<>();
+        if (config == BrandConfig.DEEPAL) {
+            addDeepal(icons, resources, new Match(CarAction.LOCK, WidgetTree.LOCKED), "lock");
+            addDeepal(icons, resources, new Match(CarAction.LOCK, WidgetTree.UNLOCKED), "lock_open");
+            addDeepal(icons, resources, new Match(CarAction.CLIMATE, "", ControlDirection.OPEN), "air_conditioning");
+            addDeepal(icons, resources, new Match(CarAction.CLIMATE, "", ControlDirection.CLOSE), "air_conditioning_open");
+            addDeepal(icons, resources, new Match(CarAction.FIND, ""), "light_honking", "light_honking_open");
+            addDeepal(icons, resources, new Match(CarAction.WINDOW_TOGGLE, ""), "window", "window_open");
+            return icons;
+        }
         if (config == BrandConfig.ZEEKR) {
             add(icons, resources, new Match(CarAction.LOCK, WidgetTree.LOCKED), "lock");
             add(icons, resources, new Match(CarAction.LOCK, WidgetTree.UNLOCKED), "unlock");
@@ -85,6 +107,36 @@ final class WidgetIcons {
         addDirectionalVariants(icons, resources, CarAction.DEFROST, "defrost");
         addDirectionalVariants(icons, resources, CarAction.SENTRY, "vstd");
         return icons;
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private void addDeepal(List<Icon> icons, Resources resources, Match match, String... names) {
+        for (String prefix : List.of("", "night_", "follow_system_")) {
+            for (String name : names) {
+                int id = resources.getIdentifier(prefix + config.iconPrefix + name, "drawable", config.packageName);
+                if (id == 0) continue;
+                try {
+                    icons.add(new Icon(renderIcon(resources.getDrawable(id, null)), match));
+                } catch (Resources.NotFoundException unavailable) {
+                    // This variant is absent from the installed provider.
+                }
+            }
+        }
+    }
+
+    private static Bitmap renderIcon(Drawable drawable) {
+        Rect bounds = drawable.copyBounds();
+        Bitmap bitmap = Bitmap.createBitmap(DEEPAL_ICON_SIZE, DEEPAL_ICON_SIZE, Bitmap.Config.ARGB_8888);
+        try {
+            drawable.setBounds(0, 0, DEEPAL_ICON_SIZE, DEEPAL_ICON_SIZE);
+            drawable.draw(new Canvas(bitmap));
+            return bitmap;
+        } catch (RuntimeException renderFailed) {
+            bitmap.recycle();
+            throw renderFailed;
+        } finally {
+            drawable.setBounds(bounds);
+        }
     }
 
     private void addVariants(List<Icon> icons, Resources resources, CarAction action, String name) {
