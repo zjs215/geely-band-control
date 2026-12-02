@@ -1,0 +1,6 @@
+08719c276f58655d59009d86cec9fcc4283164528385e50dc47e214f4c9ee4fb  lynk-band-pill-0.2.40.rpk
+46c8efa84723935c10a2899a037ae2bad775e7a429a2dfe01b4b840a3012cc6d  lynk-band-standard-0.2.40.rpk
+1f0820fec433e020da97bf823ae3af12b2dbb06a5af15bc600b43e05251601db  lynk-companion-phone-0.3.73.apk
+1f0820fec433e020da97bf823ae3af12b2dbb06a5af15bc600b43e05251601db  lynk-companion-phone.apk
+f95f60ed03c313eef643ac5c90cbaeeaf8935e96e1f2369ba572cacfb1358a95  lynk-watch-0.3.44.apk
+f95f60ed03c313eef643ac5c90cbaeeaf8935e96e1f2369ba572cacfb1358a95  lynk-watch.apk

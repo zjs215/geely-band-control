@@ -1,0 +1,2 @@
+63c91e8d5997c69b893d14f2caad1b9a7acff86f98d57ff56c89c9f356d3c9b0  lynk-band-pill-0.2.36.rpk
+8f014e5415df39401227ddb297716f23a49b3e5d0921e2fa4c064b31be294d51  lynk-band-standard-0.2.36.rpk
