@@ -1,10 +1,9 @@
 <template>
   <stack class="page">
-    <div id="startupScreen" class="startup-screen" if="{{ !confirmTitle && homePhase !== 'ready' }}">
-      <text class="startup-text">{{ homePhase === 'loading' ? '正在载入车况…' : homeStatusMessage }}</text>
-      <text class="startup-button" if="{{ homePhase === 'unavailable' && !compatibilityNotice }}" @click="retryVehicle">重试</text>
+    <div class="home-layout-pending" if="{{ !homeLayoutReady }}">
+      <text class="home-layout-pending-text">正在载入车况…</text>
     </div>
-    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homePhase === 'ready' && !useTwoPageShell && !showRoundSingle }}">
+    <scroll class="{{ ui.scrollPage }}" scroll-y="true" if="{{ homeLayoutReady && !useTwoPageShell && !showRoundSingle }}">
       <div class="{{ ui.homeScreen }}">
         <div class="{{ ui.range }}" @click="toggleRange">
           <div class="{{ ui.rangeHeader }}">
@@ -79,7 +78,7 @@
         </div>
       </div>
     </scroll>
-    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homePhase === 'ready' }}">
+    <div id="circleSingleShell" class="watch-page watch-mileage-page-classic lite-round-single" if="{{ showRoundSingle && homeLayoutReady }}">
       <text class="watch-model lite-round-model">{{ vehicleName }}</text>
       <image class="lite-round-car" src="{{ displayCarImage }}" @error="onCarImageError"></image>
       <div class="lite-round-range">
@@ -119,7 +118,7 @@
         </div>
       </div>
     </div>
-    <stack class="watch-shell watch-shell-classic" if="{{ homePhase === 'ready' && useTwoPageShell }}">
+    <stack class="watch-shell watch-shell-classic" if="{{ homeLayoutReady && useTwoPageShell }}">
       <swiper id="watchSwiper" class="watch-swiper" vertical="true" indicator="false" loop="false" index="{{ watchPage }}" @change="onWatchPageChange">
         <div class="{{ watchHomeUi.mileagePage + ' watch-mileage-page-classic' + (layoutProfile === 'circle' ? ' lite-mileage-circle' : '') }}">
           <div class="watch-home-top">
@@ -247,7 +246,7 @@ export default createGaragePage({ lite: true })
   height: 100%;
   background-color: #10161b;
 }
-.startup-screen,
+.home-layout-pending,
 .confirm-overlay {
   width: 100%;
   height: 100%;
@@ -255,22 +254,9 @@ export default createGaragePage({ lite: true })
   align-items: center;
   justify-content: center;
 }
-.startup-screen {
-  padding: 0 10px;
-}
-.startup-text {
+.home-layout-pending-text {
   color: #ebf2fc;
   font-size: 20px;
-  text-align: center;
-}
-.startup-button {
-  color: #ebf2fc;
-  font-size: 16px;
-  height: 36px;
-  margin-top: 6px;
-  padding: 4px 14px;
-  border-radius: 12px;
-  background-color: #293744;
   text-align: center;
 }
 .confirm-overlay {
