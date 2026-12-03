@@ -118,15 +118,14 @@ function walk(nodes) {
   return nodes.flat(Infinity).flatMap(node => [node, ...walk(node.children || [])])
 }
 
-test('Lite renders the 9 Pro startup and retry when there is no phone connection', () => {
-  const { page, advance } = startLite({ alreadyOpen: false, deviceInfo: {
+test('Lite renders the 9 Pro main screen immediately after homeLayoutReady without phone connection', () => {
+  const { page } = startLite({ alreadyOpen: false, deviceInfo: {
     screenWidth: 336, screenHeight: 480, screenShape: 'rect'
   } })
   const render = () => walk([page.template(page)])
-  assert.ok(render().some(node => node.text === '正在载入车况…'))
-  advance(11000)
-  assert.ok(render().some(node => node.text === '未收到手机车况'))
-  assert.ok(render().some(node => node.text === '重试'))
+  assert.equal(page.homeLayoutReady, true)
+  assert.ok(render().some(node => node.text === '待连接'))
+  assert.ok(render().some(node => node.text === '连接手机后显示已映射车控'))
   page.openSettings()
   assert.ok(render().every(node => node.id !== 'settingsScroll' && node.text !== '设置'))
   assert.equal(page.settingsOpen, false)
