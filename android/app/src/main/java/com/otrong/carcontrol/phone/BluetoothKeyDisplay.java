@@ -63,6 +63,10 @@ final class BluetoothKeyDisplay {
     private static String lockDistanceStatus(CarProximityEngine engine, long now) {
         if (engine.lockProfile() == null) return "等待上锁方案";
         if (!engine.sampleFresh(now)) return "等待车机测距信号";
+        var proposal = engine.observed();
+        if (proposal != null && proposal.direction() == ControlDirection.LOCK && !engine.waitingReason().isEmpty()) {
+            return engine.waitingReason();
+        }
         return switch (engine.activePolicy(ControlDirection.LOCK).visit()) {
             case WAITING, AWAY -> "等待确认近场";
             case NEAR -> "已确认车旁，等待持续远离";

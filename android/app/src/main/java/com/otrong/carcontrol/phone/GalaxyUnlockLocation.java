@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 
 /** Reads system location only for the local unlock sensitivity profiles. */
 final class GalaxyUnlockLocation {
-    private static final long MAX_AGE_MS = 3 * 60_000L;
+    private static final long MAX_AGE_MS = 5 * 60_000L;
     private static final long CAPTURE_MAX_AGE_MS = 30_000L;
     private static final long CAPTURE_TIMEOUT_MS = 20_000L;
     private static final long GPS_FALLBACK_DELAY_MS = 4_000L;

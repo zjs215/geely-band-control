@@ -14,11 +14,12 @@ import java.util.function.BooleanSupplier;
 
 /** Measures only the enrolled device. Android can resolve a paired LE identity across radio addresses. */
 final class GalaxyConnectedRssi {
-    private static final long READY_SETTLE_MS = 1_500L;
+    private static final long READY_SETTLE_MS = 800L;
     private static final long CONNECT_TIMEOUT_MS = 3_500L;
     private static final long READ_TIMEOUT_MS = 2_500L;
-    private static final long RETRY_MS = 5_000L;
+    private static final long RETRY_MS = 2_500L;
     private static final long BOND_CHECK_TIMEOUT_MS = 8_000L;
+    private static final int MAX_CONSECUTIVE_READ_FAILURES = 4;
 
     interface SampleListener { void sample(int rssi, long sampledAt); }
 
@@ -26,6 +27,7 @@ final class GalaxyConnectedRssi {
     private final Handler main;
     private final String address;
     private final SampleListener samples;
+    private final Runnable onStateChanged;
     private final GalaxyKeyBondProbe bondProbe = new GalaxyKeyBondProbe();
     private BluetoothGatt gatt;
     private boolean connected;
@@ -35,6 +37,7 @@ final class GalaxyConnectedRssi {
     private long nextAttemptAt;
     private long requestedAt = -1;
     private long lastReadAt = -1;
+    private int consecutiveReadFailures;
     private long pollIntervalMs = GalaxyKeyPowerSavePolicy.NORMAL_CONNECTED_RSSI_INTERVAL_MS;
     private String status = "尚未尝试连接态采样";
 
@@ -44,12 +47,17 @@ final class GalaxyConnectedRssi {
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                 if (checkingOriginalBond && !isOriginalBond(source)) {
                     retryLater(SystemClock.elapsedRealtime(), "原配对车机未通过核对");
+                    notifyStateChanged();
                     return;
                 }
                 connected = true;
+                consecutiveReadFailures = 0;
+                lastReadAt = -1;
                 GalaxyConnectedRssi.this.status = "测距连接已打开，等待 RSSI";
+                notifyStateChanged();
             } else {
                 retryLater(SystemClock.elapsedRealtime(), "测距连接未建立或已断开（" + status + "）");
+                notifyStateChanged();
             }
         }
 
@@ -59,18 +67,24 @@ final class GalaxyConnectedRssi {
             requestedAt = -1;
             long now = SystemClock.elapsedRealtime();
             if (now - sampledAt > READ_TIMEOUT_MS || status != BluetoothGatt.GATT_SUCCESS || rssi <= -127 || rssi >= 0) {
-                retryLater(now, "未收到有效 RSSI（" + status + "）");
+                recordReadFailure(now, "未收到有效 RSSI（" + status + "）");
                 return;
             }
+            consecutiveReadFailures = 0;
             if (!checkingOriginalBond || recoveredOriginalBond()) samples.sample(rssi, sampledAt);
         }
     };
 
     GalaxyConnectedRssi(Context context, Handler main, String address, SampleListener samples) {
+        this(context, main, address, samples, null);
+    }
+
+    GalaxyConnectedRssi(Context context, Handler main, String address, SampleListener samples, Runnable onStateChanged) {
         this.context = context;
         this.main = main;
         this.address = address;
         this.samples = samples;
+        this.onStateChanged = onStateChanged;
     }
 
     void setPollIntervalMs(long intervalMs) {
@@ -136,16 +150,35 @@ final class GalaxyConnectedRssi {
         } else if (checkingOriginalBond && !bondProbe.verified()) {
             if (now - connectAt >= BOND_CHECK_TIMEOUT_MS) retryLater(now, "原车机加密连接未获系统确认");
         } else if (requestedAt >= 0) {
-            if (now - requestedAt > READ_TIMEOUT_MS) retryLater(now, "等待 RSSI 回调超时");
+            if (now - requestedAt > READ_TIMEOUT_MS) {
+                requestedAt = -1;
+                recordReadFailure(now, "等待 RSSI 回调超时");
+            }
         } else if (lastReadAt < 0 || now - lastReadAt >= pollIntervalMs) {
             try {
                 requestedAt = now;
                 lastReadAt = now;
-                if (!gatt.readRemoteRssi()) retryLater(now, "系统拒绝读取 RSSI");
+                if (!gatt.readRemoteRssi()) {
+                    requestedAt = -1;
+                    recordReadFailure(now, "系统拒绝读取 RSSI");
+                }
             } catch (SecurityException | IllegalStateException unavailable) {
                 retryLater(now, "系统拒绝读取 RSSI");
             }
         }
+    }
+
+    private void recordReadFailure(long now, String reason) {
+        consecutiveReadFailures++;
+        if (checkingOriginalBond || consecutiveReadFailures >= MAX_CONSECUTIVE_READ_FAILURES) {
+            retryLater(now, reason);
+        } else {
+            status = reason + "（保留连接重试 " + consecutiveReadFailures + "/" + MAX_CONSECUTIVE_READ_FAILURES + "）";
+        }
+    }
+
+    private void notifyStateChanged() {
+        if (onStateChanged != null) main.post(onStateChanged);
     }
 
     void stop() {
@@ -169,6 +202,7 @@ final class GalaxyConnectedRssi {
         bondProbe.encryptionChanged(false);
         requestedAt = -1;
         lastReadAt = -1;
+        consecutiveReadFailures = 0;
         if (old != null) {
             try {
                 old.close();

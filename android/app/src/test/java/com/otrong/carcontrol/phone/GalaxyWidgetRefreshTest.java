@@ -35,4 +35,11 @@ public final class GalaxyWidgetRefreshTest {
         assertFalse(GalaxyWidgets.confirmedCurrentPush(0, 120_000, 140_000));
         assertFalse(GalaxyWidgets.confirmedCurrentPush(60_000, 120_000, 119_999));
     }
+
+    @Test public void livePushAcceptsMinuteBoundaryAndSameMinuteLockFlips() {
+        assertTrue(GalaxyWidgets.confirmedLivePush(60_000, 120_000, 185_000, false));
+        assertFalse(GalaxyWidgets.confirmedLivePush(60_000, 120_000, 196_000, false));
+        assertTrue(GalaxyWidgets.confirmedLivePush(120_000, 120_000, 155_000, true));
+        assertFalse(GalaxyWidgets.confirmedLivePush(120_000, 120_000, 155_000, false));
+    }
 }

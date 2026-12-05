@@ -288,6 +288,7 @@ final class CarProximityEngine {
         if (state != boundLink) {
             if (state == GattState.ABSENT) {
                 clearPocketApproach();
+                stopWaitingForOfficialLock();
                 unlockPolicy.cancelReconnectedReturn();
                 if (boundLink == GattState.PRESENT) {
                     reconnectVisit.disconnected();
@@ -316,11 +317,28 @@ final class CarProximityEngine {
 
     void selectUnlockProfile(Supplier<GalaxyUnlockProfiles.Choice> chooser) {
         GalaxyUnlockProfiles.Choice next = chooser.get();
-        lateConnection.selectPlan(next);
-        reconnectVisit.selectPlan(next);
-        if (!Objects.equals(next, upcoming)) clearPocketApproach();
+        boolean allowMigration = tuning.gapRetainMs() > 0;
+        lateConnection.selectPlan(next, allowMigration);
+        reconnectVisit.selectPlan(next, allowMigration);
+        boolean fallbackResolved = allowMigration && upcoming != null && next != null
+                && upcoming.fallback() && !next.fallback();
+        if (!Objects.equals(next, upcoming)) {
+            if (fallbackResolved) {
+                unlockPolicy.migrateFallbackSensitivity(next);
+            } else {
+                clearPocketApproach();
+                unlockPolicy.stopWaitingForLock();
+            }
+        }
         if (next == null && upcoming != null) unlockPolicy = new GalaxyProximityPolicy(tuning);
-        if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) addressChangeFar = null;
+        if (addressChangeFar != null && !addressChangeFar.profile().equals(next)) {
+            if (fallbackResolved && addressChangeFar.profile().equals(upcoming)) {
+                addressChangeFar = new FarEvidence(addressChangeFar.atMs(), next,
+                        addressChangeFar.awaitingNewAddressSample());
+            } else {
+                addressChangeFar = null;
+            }
+        }
         upcoming = next;
     }
 
@@ -344,7 +362,7 @@ final class CarProximityEngine {
         if (lastSampleAtMs >= 0 && at - lastSampleAtMs > tuning.sampleAgeMs()) {
             departureFarRun = false;
         }
-        if (lastSampleAtMs >= 0 && at - lastSampleAtMs > GalaxyProximityPolicy.SAMPLE_AGE_MS) {
+        if (lastSampleAtMs >= 0 && at - lastSampleAtMs > tuning.sampleAgeMs()) {
             pocketApproach.suspend();
             unlockPolicy.clearPocketResume();
             resetPocketSampleWindow();
@@ -365,7 +383,8 @@ final class CarProximityEngine {
         if (unlockEnabled) {
             boolean trackApproach = allowApproachFallback && !unlockPathChosenThisApproach()
                     && unlockPolicy.canTrackApproach();
-            if (upcoming == null || rssi <= tuning.farDbm() || trackApproach) {
+            if (upcoming == null || tuning.gapRetainMs() > 0 && upcoming.fallback()
+                    || rssi <= tuning.farDbm() || trackApproach) {
                 selectUnlockProfile(profileChooser);
             }
             if (upcoming != null) {
@@ -605,7 +624,7 @@ final class CarProximityEngine {
         boolean far = unlockEnabled && unlockPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR;
         if (!far) pocketFarSince = -1;
         else if (pocketFarSince < 0) pocketFarSince = at;
-        else if (at - pocketFarSince >= GalaxyProximityPolicy.Tuning.DEFAULT.returnDwellMs()) {
+        else if (at - pocketFarSince >= tuning.returnDwellMs()) {
             if (unlockPath == UnlockPath.POCKET_UNLOCK) clearUnlockPath();
             pocketSuppressed = false;
             pocketFarSince = -1;
@@ -688,7 +707,15 @@ final class CarProximityEngine {
         waitingForLockReadback = false;
     }
 
-    void markWaitingForLockReadback() { waitingForLockReadback = true; }
+    void markWaitingForLockReadback() {
+        waitingForLockReadback = true;
+        if (observed != null) activePolicy(observed.direction()).waitForLock(observed);
+    }
+
+    void stopWaitingForOfficialLock() {
+        lockPolicy.stopWaitingForLock();
+        unlockPolicy.stopWaitingForLock();
+    }
 
     void recordUnlockEnd(GalaxyProximityPolicy.Proposal proposal, String reason) {
         if (proposal.direction() != ControlDirection.UNLOCK || reason == null || reason.isEmpty()) return;
@@ -698,6 +725,11 @@ final class CarProximityEngine {
     /** Returns the reason when an observed request ends while waiting. */
     String observeProposal(GalaxyProximityPolicy.Proposal next, long now) {
         if (observed == next) return "";
+        if (observed != null && next == null && activePolicy(observed.direction()).recheckingRange(observed)) {
+            waitingReason = observed.direction() == ControlDirection.UNLOCK
+                    ? "信号波动，正在重新确认靠近" : "信号波动，正在重新确认远离";
+            return "";
+        }
         long pocketAt = pocketApproach.qualifiedAt(now, tuning.requestAgeMs());
         boolean sameApproach = pocketAt >= 0 && observed != null && observed.direction() == ControlDirection.UNLOCK
                 && observed.at() >= pocketAt && (next == null || next.direction() == ControlDirection.UNLOCK);
@@ -708,9 +740,16 @@ final class CarProximityEngine {
         }
         String cancelledReason = "";
         if (observed != null && !sameApproach) {
-            boolean expired = now - observed.at() > tuning.requestAgeMs();
-            String reason = expired && waitingForLockReadback ? "等待官方锁态回传超时"
-                    : expired ? "本轮车锁请求已超时" : "测距或控锁方案已变化，本轮取消";
+            var band = activePolicy(observed.direction()).signalBand();
+            boolean expired = now - observed.at() > observed.maxAge(tuning, waitingForLockReadback);
+            String reason;
+            if (expired && waitingForLockReadback) reason = "等待官方锁态回传超时";
+            else if (expired) reason = "本轮车锁请求已超时";
+            else if (!sampleFresh(now) || band == null) reason = "缺少连续的本车测距数据";
+            else if (observed.direction() == ControlDirection.UNLOCK && band == GalaxyProximityPolicy.Band.FAR) reason = "本车信号已回到远场";
+            else if (observed.direction() == ControlDirection.LOCK && band == GalaxyProximityPolicy.Band.NEAR) reason = "本车信号已回到近场";
+            else reason = "本轮距离条件未能再次确认";
+            if (!expired && waitingForLockReadback) reason += "，此前在等待官方锁态";
             recordUnlockEnd(observed, reason);
             if (!waitingReason.isEmpty()) cancelledReason = reason;
         }

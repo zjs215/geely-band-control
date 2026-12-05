@@ -7,7 +7,7 @@ import java.util.function.BooleanSupplier;
 
 /** Submits a matching official prompt for an authorized Lynk request. */
 final class LegacyLynkConfirmation {
-    private static final long WINDOW_MS = 5_000;
+    private static final long WINDOW_MS = 10_000;
 
     private record Approval(LynkConfirmation expected, long revision, long expiresAt, long authorization,
                             BooleanSupplier sourceReady) {}
@@ -47,7 +47,7 @@ final class LegacyLynkConfirmation {
             return prompt == null ? attempt.fallback()
                     : attempt.fallback() + "，官方弹窗为「" + prompt.title() + "」";
         }
-        if (SystemClock.elapsedRealtime() >= approval.expiresAt()) return "官方确认超过 5 秒";
+        if (SystemClock.elapsedRealtime() >= approval.expiresAt()) return "官方确认超过 10 秒";
         if (!app.isArmed() || approval.authorization() != authorization || !approval.sourceReady().getAsBoolean()) {
             return "车控授权、连接或距离已变化";
         }

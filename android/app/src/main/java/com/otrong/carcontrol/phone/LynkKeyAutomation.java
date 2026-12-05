@@ -130,11 +130,15 @@ final class LynkKeyAutomation {
                 () -> transport.isConnected(app, active), now);
         var peer = candidate(snapshot).peer();
         if (match == LynkKeyLink.Match.RESTORED && peer != null) {
+            boolean previouslyReviewed = reviewed.contains(peer.address());
+            if (previouslyReviewed || GalaxyKeyPeer.Names.LYNK.isFullName(savedName())) {
+                reviewed = new GalaxyKeyAddresses(peer.address(), reviewed.encode());
+            }
             prefs.edit().putString(REVIEWED_HISTORY, reviewed.encode()).putString(ADDRESS, peer.address()).apply();
             link.clear();
             signal = null;
             if (run != null) run = new Run(++nextId, peer.address(), run.unlock(), run.lock());
-            status = reviewed.contains(peer.address()) ? "已恢复核对过的车机连接" : "已恢复同名车机测距";
+            status = previouslyReviewed ? "已恢复核对过的车机连接" : "已自动核对并恢复同名车机地址";
             verifyCurrentOfficialPeer();
         }
         return match;
@@ -179,6 +183,13 @@ final class LynkKeyAutomation {
     boolean connectedForControl(Run selected) {
         return current(selected) && matchesWidget() && LynkKeyLink.canControl(CarKeyConnections.read(app),
                 selected.address(), savedName(), reviewedAddresses());
+    }
+
+    boolean readyForDisconnectLock(Run selected) {
+        if (!current(selected) || !matchesWidget() || !verifiedAddress(selected.address())) return false;
+        var candidate = candidate(CarKeyConnections.read(app));
+        return candidate.state() == CarKeyConnections.State.NO_GATT_CONNECTION
+                || candidate.state() == CarKeyConnections.State.READY && candidate.peer() == null;
     }
 
     boolean officialWakeEnabled() {

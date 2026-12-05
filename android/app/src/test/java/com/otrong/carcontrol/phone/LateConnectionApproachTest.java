@@ -175,6 +175,21 @@ public class LateConnectionApproachTest {
         assertNotEquals(rangingRevision, engine.rangingRevision());
     }
 
+    @Test public void resilientEngineSupportsExtendedWalkUpAndGpsFallbackConvergence() {
+        var engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        var radio = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        for (long at = 0; at <= 5_000; at += 1_000) recordBroadcast(engine, radio, PLAN, -94, at);
+        for (long at = 7_000; at <= 19_000; at += 2_000) recordBroadcast(engine, radio, PLAN, -81, at);
+        var namedPlan = new GalaxyUnlockProfiles.Choice("地库", -75, List.of(), false, "garage",
+                false, false);
+        for (long at = 20_000; at <= 22_000; at += 500) {
+            recordConnected(engine, namedPlan, BOUND, at, -66);
+        }
+        var proposal = engine.nextProposal(22_000);
+        assertNotNull(proposal);
+        assertTrue(proposal.lateConnection());
+    }
+
     private static void scanApproach(CarProximityEngine engine, CarProximityEngine radio, GalaxyUnlockProfiles.Choice choice) {
         scanFar(engine, radio, choice);
         for (long at = 9_500; at <= 11_500; at += 500) recordBroadcast(engine, radio, choice, -81, at);

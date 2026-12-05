@@ -66,10 +66,15 @@ final class LynkWidgets extends GalaxyWidgets {
     }
 
     LockCheck checkAutomaticLock(long now) {
+        return checkAutomaticLock(now, false);
+    }
+
+    LockCheck checkAutomaticLock(long now, boolean allowStaleForLock) {
         Card card = primary();
         if (card == null) return new LockCheck("请先在首页绑定领克官方小组件", false);
         long observedAt = freshLockObservedAt(card, now);
-        if (observedAt <= 0 || observedAt > now) {
+        boolean fallbackValidReading = (observedAt <= 0 || observedAt > now) && allowStaleForLock && hasValidReading(card.id);
+        if ((observedAt <= 0 || observedAt > now) && !fallbackValidReading) {
             return new LockCheck("等待领克小组件返回新车况", true);
         }
         CarAction action = null;
@@ -85,6 +90,12 @@ final class LynkWidgets extends GalaxyWidgets {
             for (WidgetTree.Button button : buttons(card)) {
                 if (!target.slot().equals(button.slot()) || !target.fingerprint().equals(button.fingerprint())) continue;
                 var reading = automaticLockReading(target.direction(), button.label(), button.lynkLockAppearance());
+                if (observedAt <= 0 || observedAt > now) {
+                    if (reading.direction() != ControlDirection.LOCK) {
+                        return new LockCheck("等待领克小组件返回新车况", true);
+                    }
+                    observedAt = read().updatedAt() > 0 && read().updatedAt() <= now ? read().updatedAt() : 0L;
+                }
                 return new LockCheck(action, target, reading.direction(), reading.locked(), observedAt, false,
                         reading.direction() == null ? "领克小组件车锁方向未核对" : "");
             }

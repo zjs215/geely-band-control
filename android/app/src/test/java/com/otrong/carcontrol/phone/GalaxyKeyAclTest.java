@@ -88,4 +88,13 @@ public final class GalaxyKeyAclTest {
         assertTrue(acl.observe("bound", true, 4_000));
         assertFalse(acl.disconnected());
     }
+
+    @Test public void sustainedGattPresenceAfterAttachAgeRecoversMissedAclConnect() {
+        GalaxyKeyAcl acl = new GalaxyKeyAcl("bound");
+        acl.observe("bound", false, 1_000);
+        assertEquals(GattState.UNKNOWN, acl.observeGatt(GattState.PRESENT, 5_000));
+        assertTrue(acl.disconnected());
+        assertEquals(GattState.PRESENT, acl.observeGatt(GattState.PRESENT, 13_000));
+        assertFalse(acl.disconnected());
+    }
 }
