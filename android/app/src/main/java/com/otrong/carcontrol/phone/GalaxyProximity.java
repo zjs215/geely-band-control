@@ -20,6 +20,7 @@ final class GalaxyProximity {
     private static final String DEVICE = "galaxyProximity.device";
     private static final String DEVICE_NAME = "galaxyProximity.deviceName";
     private static final String CONFIRMED_ADDRESSES = "galaxyProximity.confirmedAddresses";
+    private static final String REVIEWED_RETURN_PEERS = "galaxyProximity.reviewedReturnPeers";
     private static final String UNLOCK = "galaxyProximity.unlock";
     private static final String LOCK = "galaxyProximity.lock";
     private static final String PREFER_NOTIFICATION = "galaxyProximity.preferNotification";
@@ -54,6 +55,8 @@ final class GalaxyProximity {
     private GalaxyUnlockProfiles unlockProfiles;
     private Binding binding;
     private GalaxyKeyAddresses addresses;
+    private GalaxyKeyAddresses reviewedReturnPeers;
+    private long nextReturnNoticeCheck;
     private KeyAddressObservation nameObservation;
     private long session;
     private long revision;
@@ -79,6 +82,9 @@ final class GalaxyProximity {
         if (cardId >= 0 && !signature.isEmpty() && BluetoothAdapter.checkBluetoothAddress(address)) {
             binding = new Binding(cardId, signature, address);
             addresses = new GalaxyKeyAddresses(address, prefs.getString(CONFIRMED_ADDRESSES, ""));
+            // Older histories also contain name-only rotations. A single enrolled address has no such ambiguity.
+            reviewedReturnPeers = GalaxyKeyAddresses.reviewedForReturn(address, addresses,
+                    prefs.getString(REVIEWED_RETURN_PEERS, null));
         }
     }
 
@@ -171,7 +177,24 @@ final class GalaxyProximity {
         return previous != null && !previous.address().equals(peer.address()) && peer.matchesFullVehicleName(savedDeviceName());
     }
 
-    /** A new GATT address is only a candidate until the owner confirms the current vehicle on screen. */
+    boolean verifiedReturnPeer(Binding selected, long now) {
+        if (selected == null || selected != binding) return false;
+        if (reviewedReturnPeers.contains(selected.address())) return true;
+        boolean officialPeer = app.galaxyKeyNotifications.identifies(selected.address(), System.currentTimeMillis());
+        if (!officialPeer && now >= nextReturnNoticeCheck) {
+            nextReturnNoticeCheck = now + KeyAddressObservation.RECHECK_MS;
+            officialPeer = MiHomeNotificationListener.identifiesCurrentKeyPeer(BrandConfig.GALAXY, selected.address());
+        }
+        if (officialPeer) rememberReturnPeer(selected.address());
+        return officialPeer;
+    }
+
+    private void rememberReturnPeer(String address) {
+        reviewedReturnPeers = new GalaxyKeyAddresses(address, reviewedReturnPeers.encode());
+        prefs.edit().putString(REVIEWED_RETURN_PEERS, reviewedReturnPeers.encode()).apply();
+    }
+
+    /** Records the live peer the owner reviewed together with the authorized vehicle card. */
     String confirmAddress(Binding reviewed, GalaxyKeyPeer reviewedPeer) {
         if (!app.phoneVisible() || !canUpdateAddress(reviewed, reviewedPeer)) return "车辆档案已变化，请重新核对";
         CarKeyConnections snapshot = connections.get();
@@ -181,8 +204,11 @@ final class GalaxyProximity {
         if (!reviewed.address().equals(live.peer().address()) && (snapshot.includes(reviewed.address()) || hasConnectedKey(reviewed.address()))) {
             return "原车机仍在线，请只连接要核对的车辆";
         }
-        if (reviewed.address().equals(live.peer().address())) return "当前连接与已绑定的车机地址一致";
-        activateAddress(live.peer());
+        if (reviewed.address().equals(live.peer().address())) {
+            rememberReturnPeer(live.peer().address());
+            return "当前连接与已绑定的车机地址一致";
+        }
+        activateAddress(live.peer(), true);
         recheckMonitoring();
         return "已更新同车地址，继续使用原有自动动作和方案";
     }
@@ -230,7 +256,7 @@ final class GalaxyProximity {
         if (!knownAddress && !hasStableNamedConnection(previousName, peer.address(), now)) {
             return new AddressCheck("正在复核同名车机的连接", GalaxyKeyAcl.GattState.ABSENT, "", true);
         }
-        activateAddress(peer);
+        activateAddress(peer, app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis()));
         return new AddressCheck(knownAddress ? "已切换到核实的同车地址" : "已按同名车机更新地址", GalaxyKeyAcl.GattState.PRESENT);
     }
 
@@ -253,13 +279,15 @@ final class GalaxyProximity {
         }
     }
 
-    private void activateAddress(GalaxyKeyPeer peer) {
+    private void activateAddress(GalaxyKeyPeer peer, boolean independentlyReviewed) {
         clearAddressObservation();
+        nextReturnNoticeCheck = 0L;
         signal = null;
         addresses = new GalaxyKeyAddresses(peer.address(), addresses.encode());
+        if (independentlyReviewed) reviewedReturnPeers = new GalaxyKeyAddresses(peer.address(), reviewedReturnPeers.encode());
         binding = new Binding(binding.cardId(), binding.cardSignature(), peer.address());
         SharedPreferences.Editor edit = prefs.edit().putString(DEVICE, peer.address())
-                .putString(CONFIRMED_ADDRESSES, addresses.encode());
+                .putString(CONFIRMED_ADDRESSES, addresses.encode()).putString(REVIEWED_RETURN_PEERS, reviewedReturnPeers.encode());
         if (peer.hasVehicleSuffix() || savedDeviceName().isEmpty()) edit.putString(DEVICE_NAME, peer.name());
         edit.apply();
         revision++;
@@ -299,10 +327,13 @@ final class GalaxyProximity {
         stop();
         clearAddressObservation();
         binding = new Binding(card.id, signature, address);
+        nextReturnNoticeCheck = 0L;
         addresses = new GalaxyKeyAddresses(address, "");
+        reviewedReturnPeers = addresses;
         status = "";
         prefs.edit().putInt(CARD, card.id).putString(SIGNATURE, signature).putString(DEVICE, address)
                 .putString(DEVICE_NAME, candidate.peer().name()).putString(CONFIRMED_ADDRESSES, addresses.encode())
+                .putString(REVIEWED_RETURN_PEERS, reviewedReturnPeers.encode())
                 .putBoolean(UNLOCK, false).putBoolean(LOCK, false).putBoolean(WAKE_OFFICIAL, false)
                 .remove(POCKET_UNLOCK).apply();
         unlockProfiles().clearPocketUnlock();
@@ -379,6 +410,7 @@ final class GalaxyProximity {
         if (binding == null) return;
         binding = null;
         addresses = null;
+        reviewedReturnPeers = null;
         revision++;
         revokeSavedBinding(prefs, unlockProfiles);
     }
@@ -389,7 +421,7 @@ final class GalaxyProximity {
 
     private static void revokeSavedBinding(SharedPreferences prefs, GalaxyUnlockProfiles profiles) {
         if (!prefs.contains(CARD)) return;
-        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES)
+        prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES).remove(REVIEWED_RETURN_PEERS)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(LEGACY_WAKE_OFFICIAL)
                 .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).apply();
         (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();

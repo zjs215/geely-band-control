@@ -201,6 +201,6 @@ public class LateConnectionApproachTest {
                                         String address, long at, int rssi) {
         var sample = new CarTransport.Sample(address, rssi, at, at, "connection");
         assertTrue(engine.recordSample(sample, false, true, true, () -> choice));
-        engine.offerLateConnectionUnlock(sample, choice);
+        engine.offerLateConnectionUnlock(sample, choice, () -> true);
     }
 }

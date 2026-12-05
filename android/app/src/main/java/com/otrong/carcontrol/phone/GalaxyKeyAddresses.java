@@ -31,6 +31,11 @@ final class GalaxyKeyAddresses {
 
     boolean contains(String address) { return confirmed.contains(address); }
 
+    static GalaxyKeyAddresses reviewedForReturn(String active, GalaxyKeyAddresses legacy, String saved) {
+        if (saved != null) return new GalaxyKeyAddresses("", saved);
+        return new GalaxyKeyAddresses(legacy.encode().equalsIgnoreCase(active) ? active : "", "");
+    }
+
     String mostRecent() { return confirmed.isEmpty() ? "" : confirmed.get(0); }
 
     boolean canRestore(GalaxyKeyPeer live, String savedName, boolean officialConfirmsAddress) {

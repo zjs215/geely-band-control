@@ -68,6 +68,17 @@ public final class GalaxyKeyPeerTest {
         assertEquals(String.join(",", CAR, OTHER_CAR, BAND, "02:00:00:00:12:01"), history.encode());
     }
 
+    @Test public void onlyTheUnambiguousOriginalAddressMigratesAsReviewedForLongReturns() {
+        var original = new GalaxyKeyAddresses(CAR, "");
+        assertTrue(GalaxyKeyAddresses.reviewedForReturn(CAR, original, null).contains(CAR));
+        var rotated = new GalaxyKeyAddresses(OTHER_CAR, original.encode());
+        assertEquals("", GalaxyKeyAddresses.reviewedForReturn(OTHER_CAR, rotated, null).encode());
+        var reviewed = GalaxyKeyAddresses.reviewedForReturn(OTHER_CAR, rotated, CAR);
+        assertTrue(reviewed.contains(CAR));
+        assertFalse(reviewed.contains(OTHER_CAR));
+        assertEquals("", GalaxyKeyAddresses.reviewedForReturn(CAR, original, "").encode());
+    }
+
     @Test public void nameBasedRotationRequiresAnExactThreeCharacterSuffixOnALePeer() {
         GalaxyKeyPeer named = new GalaxyKeyPeer(CAR, " GeelyVehicle948 ", true);
         assertTrue(named.matchesFullVehicleName("geelyvehicle948"));

@@ -206,7 +206,9 @@ public final class GalaxyProximityService extends Service {
         GalaxyKeyBridge.unbindKeepAlive(this);
         long now = SystemClock.elapsedRealtime();
         if (verifiedAddressChange && sameCard && !selected.address().equals(target.address())) {
+            var visit = engine.returnForAddressChange(selected.address(), target.address());
             engine.resetRangingForAddressChange(proximity.revision(), now);
+            engine.restoreDisconnectedVisit(visit);
         } else {
             engine.resetRanging(now);
         }
@@ -343,13 +345,16 @@ public final class GalaxyProximityService extends Service {
         if (Build.VERSION.SDK_INT >= 36 && BluetoothDevice.ACTION_ENCRYPTION_CHANGE.equals(intent.getAction())) {
             if (callback == null || !selected.address().equals(device.getAddress())
                     || intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, -1) != BluetoothDevice.TRANSPORT_LE) return;
-            boolean encrypted = intent.getIntExtra(BluetoothDevice.EXTRA_ENCRYPTION_STATUS, -1) == 0
-                    && intent.getBooleanExtra(BluetoothDevice.EXTRA_ENCRYPTION_ENABLED, false)
+            boolean success = intent.getIntExtra(BluetoothDevice.EXTRA_ENCRYPTION_STATUS, -1) == 0;
+            boolean enabled = intent.getBooleanExtra(BluetoothDevice.EXTRA_ENCRYPTION_ENABLED, false);
+            boolean encrypted = success && enabled
                     && intent.getIntExtra(BluetoothDevice.EXTRA_ENCRYPTION_ALGORITHM, -1) == BluetoothDevice.ENCRYPTION_ALGORITHM_AES;
             connectedRssi.encryptionChanged(encrypted);
             if (!encrypted) {
                 pocket.reset();
-                engine.resetRanging(SystemClock.elapsedRealtime());
+                long now = SystemClock.elapsedRealtime();
+                if (success && intent.hasExtra(BluetoothDevice.EXTRA_ENCRYPTION_ENABLED) && !enabled) engine.resetRangingWindow(now);
+                else engine.resetRanging(now);
                 preScan.clear();
                 sampleSource = null;
                 lastConnectedSampleAtMs = 0L;
@@ -615,7 +620,7 @@ public final class GalaxyProximityService extends Service {
         if (source == SampleSource.BROADCAST) {
             engine.recordLateConnectionBroadcast(engine, sample, liveUnlock);
         } else if (hasLiveKeyLink()) {
-            engine.offerLateConnectionUnlock(sample, liveUnlock);
+            engine.offerLateConnectionUnlock(sample, liveUnlock, this::verifiedReturnPeer);
         }
         var pocketChoice = currentPocketChoice();
         engine.selectPocketPlan(pocketChoice);
@@ -988,7 +993,7 @@ public final class GalaxyProximityService extends Service {
         if (proposal == null) {
             showStatus(BluetoothKeyDisplay.distanceStatus(engine, lastEvaluatedAt, lock, unlock));
         } else if (cardState == GalaxyProximity.SignatureState.LOADING) {
-            waitFor(proposal.direction(), "等待官方卡片同步车况");
+            waitFor(proposal.direction(), proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待官方卡片同步车况");
             engine.markWaitingForLockReadback();
         } else if (!proximity.enabled(proposal.direction())
                 || !GalaxyCapabilityPack.INSTANCE.supportsProximity(CarAction.LOCK, proposal.direction())) {
@@ -1097,7 +1102,7 @@ public final class GalaxyProximityService extends Service {
             needsLockReading = !evidence.known() || evidence.observedWallMs() < minimum;
         }
         if (check.needsRefresh() || needsLockReading) {
-            waitFor(direction, "等待官方卡片同步有效车况");
+            waitFor(direction, proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待官方卡片同步有效车况");
             engine.markWaitingForLockReadback();
             return;
         }
@@ -1163,11 +1168,16 @@ public final class GalaxyProximityService extends Service {
             return GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(evidence, engine.pocketUnlockDispatchWall(), wall);
         }
         boolean confirmedLocked = evidence.known() && evidence.locked() && !evidence.conflict();
+        if (proposal.reconnectedReturn() && !verifiedReturnPeer()) return false;
         if (proposal.lateConnection() || proposal.pocketResume()) {
             return sampleSource == SampleSource.CONNECTION && confirmedLocked
                     && evidence.observedWallMs() >= proposal.minimumLockObservedAt(wall, now);
         }
         return pocketUnlockRangeValid() && confirmedLocked;
+    }
+
+    private boolean verifiedReturnPeer() {
+        return connectedRssi.recoveredOriginalBond() || proximity.verifiedReturnPeer(selected, SystemClock.elapsedRealtime());
     }
 
     private void finishDispatchOutcome(String title, ActionRouter.DispatchResult result) {

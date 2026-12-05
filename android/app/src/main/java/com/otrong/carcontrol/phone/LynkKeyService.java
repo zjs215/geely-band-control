@@ -239,7 +239,7 @@ public final class LynkKeyService extends Service {
             if (window.phase() == KeyRangingWindow.Phase.ACTIVE && !manualOverride
                     && manualDispatchSeq == app.actions.nonProximityDispatchSeq()
                     && app.lynkKey.connectedForControl(run)) {
-                engine.offerLateConnectionUnlock(sample, choice);
+                engine.offerLateConnectionUnlock(sample, choice, () -> app.lynkKey.verifiedAddress(run.address()));
             }
             boolean watch = shouldWatchPocket(choice, now) && app.lynkKey.verifiedAddress(run.address());
             if (watch) engine.observePocketFar(broadcastDistance, choice, now);
@@ -367,6 +367,7 @@ public final class LynkKeyService extends Service {
         if (card != LynkKeyAutomation.CardState.READY || window.phase() == KeyRangingWindow.Phase.PAUSED) {
             pocket.reset();
             engine.clearPocketApproach();
+            engine.cancelReconnectVisit();
             app.lynkKey.clearObservation();
             officialWake.cancel();
             wakeVisit.reset();
@@ -381,6 +382,7 @@ public final class LynkKeyService extends Service {
         if (!active) {
             pocket.reset();
             engine.clearPocketApproach();
+            engine.cancelReconnectVisit();
             if (sameVehicle || connectedRssi.measuring()) loseConnection(now);
             reconnectDiscovery.clear();
             if (app.lynkKey.verifiedAddress(run.address())) {
@@ -395,8 +397,14 @@ public final class LynkKeyService extends Service {
         waitingReason = match == LynkKeyLink.Match.CHECKING_NAME ? "正在复核同名车机的连接"
                 : app.lynkKey.candidate(snapshot).state().lynkHint();
         if (match == LynkKeyLink.Match.RESTORED) {
-            // Discard pending proposals, callbacks and distance samples from the previous address.
-            if (startMonitoring(app.lynkKey.run())) main.post(tick);
+            var next = app.lynkKey.run();
+            var visit = run.unlock() && next.unlock() && !manualOverride && manualDispatchSeq == app.actions.nonProximityDispatchSeq()
+                    ? engine.returnForAddressChange(run.address(), next.address()) : null;
+            if (startMonitoring(next)) {
+                engine.syncUnlockSelection(profiles.selectionRevision());
+                engine.restoreDisconnectedVisit(visit);
+                main.post(tick);
+            }
             return;
         }
         boolean verified = match == LynkKeyLink.Match.BOUND;
@@ -441,7 +449,7 @@ public final class LynkKeyService extends Service {
         wakeVisit.reset();
         reconnectDiscovery.clear();
         engine.setAclConnected(false, now);
-        engine.resetRanging(now);
+        engine.resetRangingAfterDisconnect(now);
         connectedRssi.stop();
         releaseWake();
     }
@@ -496,7 +504,8 @@ public final class LynkKeyService extends Service {
         } else if (window.phase() == KeyRangingWindow.Phase.PREPARING) {
             status = "解锁时段即将开始 · 正在提前扫描";
         } else if (awaitingSameCardRefresh(app.lynkKey.cardState())) {
-            status = "等待领克小组件回传车况";
+            var pending = engine.observed();
+            status = pending != null && pending.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待领克小组件回传车况";
         } else if (sameVehicle && !app.lynkKey.verifiedAddress(run.address())) {
             status = "同名车机已恢复测距，请在「自动车锁方案 → 核对车机」核对新的地址";
         } else if (fresh) {
@@ -533,7 +542,7 @@ public final class LynkKeyService extends Service {
     private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal) {
         var card = app.lynkKey.cardState();
         if (awaitingSameCardRefresh(card)) {
-            engine.setWaitingReason("等待领克小组件同步车况");
+            engine.setWaitingReason(proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待领克小组件同步车况");
             engine.markWaitingForLockReadback();
             return;
         }
@@ -578,7 +587,7 @@ public final class LynkKeyService extends Service {
             return;
         }
         if ("readback".equals(result.state())) {
-            engine.setWaitingReason(result.note());
+            engine.setWaitingReason(proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : result.note());
             engine.markWaitingForLockReadback();
             return;
         }

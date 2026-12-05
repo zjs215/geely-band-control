@@ -143,7 +143,7 @@ final class LynkKeyAutomation {
     void verifyCurrentOfficialPeer() {
         String active = address();
         if ((!app.phoneVisible() && run == null) || active.isEmpty() || !addressReviewed() || verifiedAddress(active)
-                || !matchesWidget() || !MiHomeNotificationListener.identifiesCurrentLynkPeer(active)) return;
+                || !matchesWidget() || !MiHomeNotificationListener.identifiesCurrentKeyPeer(BrandConfig.LYNKCO, active)) return;
         // A connected notice with no device, another address or a conflicting live car cannot vouch for a rotation.
         if (!LynkKeyLink.matchesConnectedPeer(CarKeyConnections.read(app), active, savedName())) return;
         var history = new GalaxyKeyAddresses(active, reviewedAddresses().encode());
