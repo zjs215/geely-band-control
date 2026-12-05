@@ -22,6 +22,8 @@ public final class GalaxyProximityPolicyTest {
         samples(policy, -66, 2_000);
         assertEquals(GalaxyProximityPolicy.Band.NEAR, policy.signalBand());
         assertNull(policy.pending(5_001));
+        assertFalse(policy.hasFreshSample(5_001));
+        assertNull(policy.pending(17_001));
         assertNull(policy.signalBand());
     }
 
@@ -51,7 +53,7 @@ public final class GalaxyProximityPolicyTest {
         assertNull(policy.pending(8_000));
         policy.receive(-90, 4_500, 8_000);
         samples(policy, -90, 8_100, 9_100, 10_100, 11_100);
-        assertNull(policy.pending(11_100));
+        assertEquals(ControlDirection.LOCK, policy.pending(11_100).direction());
     }
 
     @Test public void sameVehicleSourceChangeKeepsArmingButRequiresNewNearSamples() {
@@ -181,7 +183,25 @@ public final class GalaxyProximityPolicyTest {
         assertTrue(lockPolicy.recheckingRange(lockProposal));
         assertNull(lockPolicy.pending(10_500));
         samples(lockPolicy, -90, 11_500, 12_500, 13_500, 15_000);
-        assertEquals(lockProposal, lockPolicy.pending(26_000));
+        assertEquals(lockProposal, lockPolicy.pending(15_000));
+        assertNull(lockPolicy.pending(26_000));
+    }
+
+    @Test public void vehicleTuningRetainsNearAcrossAnEightDbDipAndAwayAcrossTwelveSeconds() {
+        var policy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        samples(policy, -70, 0, 500, 1_000, 1_500);
+        samples(policy, -78, 2_000);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, policy.visit());
+        assertNull(policy.pending(2_000));
+
+        var away = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        for (long at = 0L; at <= 8_000L; at += 500L) away.receive(-92, at, at);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, away.visit());
+        samples(away, -67, 20_000, 20_500);
+        assertNull(away.pending(20_500));
+        samples(away, -67, 21_000);
+        assertEquals(ControlDirection.UNLOCK, away.pending(21_000).direction());
+        assertEquals(1L, away.retainedGaps());
     }
 
     private static void samples(GalaxyProximityPolicy policy, int rssi, long... times) {

@@ -13,6 +13,18 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class CarProximityEngineTest {
+    @Test public void twentySecondsWithoutOwnBroadcastOrLinkClearsTheConfirmedApproach() {
+        var engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        engine.markUnlocked();
+        engine.setAclConnected(false, 10_000L);
+        engine.observeOwnBroadcast(11_000L);
+        assertFalse(engine.resetAfterSignalLoss(30_999L, () -> false));
+        assertFalse(engine.resetAfterSignalLoss(31_000L, () -> true));
+        assertTrue(engine.unlockDispatchedThisApproach());
+        assertTrue(engine.resetAfterSignalLoss(31_000L, () -> false));
+        assertFalse(engine.unlockDispatchedThisApproach());
+        assertFalse(engine.resetAfterSignalLoss(32_000L, () -> false));
+    }
     @Test public void tunedEngineGeneratesProposalsAndRespectsRevisionReset() {
         CarProximityEngine engine = new CarProximityEngine(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
         GalaxyUnlockProfiles.Choice profile = GalaxyUnlockProfiles.fallback(GalaxyProximityPolicy.NEAR_DBM);

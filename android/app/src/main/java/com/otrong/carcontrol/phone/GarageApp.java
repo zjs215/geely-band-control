@@ -231,6 +231,14 @@ public final class GarageApp extends Application {
 
     boolean hideFromRecents() { return prefs.getBoolean(HIDE_FROM_RECENTS_KEY, false); }
 
+    boolean pauseKeyWhileCharging() { return prefs.getBoolean("bluetoothKey.pauseWhileCharging", true); }
+
+    void setPauseKeyWhileCharging(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.pauseWhileCharging", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+    }
+
     void setHideFromRecents(boolean hide) {
         prefs.edit().putBoolean(HIDE_FROM_RECENTS_KEY, hide).apply();
     }

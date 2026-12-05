@@ -17,39 +17,26 @@ final class GalaxyProximityPolicy {
             int farDbm,
             int nearHysteresisDb,
             int farHysteresisDb,
-            long gapRetainMs
+            long gapRetainMs,
+            long lateHandoffAgeMs,
+            boolean resolveFallbackProfile
     ) {
-        Tuning(
-                long sampleAgeMs,
-                long filterWindowMs,
-                long nearDwellMs,
-                long farDwellMs,
-                long leaveGuardMs,
-                long returnDwellMs,
-                long requestAgeMs,
-                int minSamples,
-                int farDbm
-        ) {
-            this(sampleAgeMs, filterWindowMs, nearDwellMs, farDwellMs, leaveGuardMs,
-                    returnDwellMs, requestAgeMs, minSamples, farDbm, 0, 0, 0L);
-        }
-
         static final Tuning DEFAULT = new Tuning(
-                3_000, 2_500, 1_000, 2_000, 6_000, 8_000, 12_000, 3, -85
+                3_000, 2_500, 1_000, 2_000, 6_000, 8_000, 12_000, 3, -85, 3, 2, 15_000, 12_000, false
         );
         /** Tuned for real-vehicle multipath fluctuations (e.g., Galaxy Starship 8). */
         static final Tuning VEHICLE_TUNED = new Tuning(
-                3_000, 3_000, 1_000, 2_500, 6_000, 8_000, 12_000, 3, -85
+                3_000, 3_000, 1_000, 2_500, 6_000, 8_000, 12_000, 3, -85, 3, 2, 15_000, 30_000, true
         );
         /** Resilient tuning with hysteresis and brief-gap state retention for unstable phone BLE radios. */
         static final Tuning VEHICLE_RESILIENT = new Tuning(
-                5_000, 3_500, 800, 2_000, 4_500, 4_000, 15_000, 3, -85, 4, 3, 20_000L
+                5_000, 3_500, 800, 2_000, 4_500, 4_000, 15_000, 3, -85, 4, 3, 20_000L, 30_000, true
         );
 
         Tuning withFarDbm(int limit) {
             return new Tuning(sampleAgeMs, filterWindowMs, nearDwellMs, farDwellMs, leaveGuardMs,
                     returnDwellMs, requestAgeMs, minSamples, limit,
-                    nearHysteresisDb, farHysteresisDb, gapRetainMs);
+                    nearHysteresisDb, farHysteresisDb, gapRetainMs, lateHandoffAgeMs, resolveFallbackProfile);
         }
     }
 
@@ -109,6 +96,7 @@ final class GalaxyProximityPolicy {
     private long approachWeakSince = -1;
     private long approachWeakAt = -1;
     private boolean approachCrossedMiddle;
+    private long retainedGaps;
     private static final GalaxyUnlockProfiles.Choice STANDARD = GalaxyUnlockProfiles.fallback(NEAR_DBM);
     private GalaxyUnlockProfiles.Choice sensitivity = STANDARD;
 
@@ -129,7 +117,11 @@ final class GalaxyProximityPolicy {
 
     Band signalBand() { return lastSampleAt < 0 ? null : band; }
 
-    boolean hasFreshSample(long now) { return lastSampleAt >= 0 && now - lastSampleAt <= tuning.sampleAgeMs(); }
+    boolean hasFreshSample(long now) {
+        return lastSampleAt >= 0 && now >= lastSampleAt && now - lastSampleAt <= tuning.sampleAgeMs();
+    }
+
+    long retainedGaps() { return retainedGaps; }
 
     boolean stableNearFor(GalaxyUnlockProfiles.Choice choice, long now) {
         return visit == Visit.NEAR && band == Band.NEAR && hasFreshSample(now) && bandCount >= tuning.minSamples()
@@ -183,7 +175,7 @@ final class GalaxyProximityPolicy {
     }
 
     boolean migrateFallbackSensitivity(GalaxyUnlockProfiles.Choice next) {
-        if (tuning.gapRetainMs() <= 0 || next == null || !sensitivity.fallback() || next.fallback()) return false;
+        if (!tuning.resolveFallbackProfile() || next == null || !sensitivity.fallback() || next.fallback()) return false;
         if (visit == Visit.AWAY) {
             sensitivity = next;
             return true;
@@ -211,7 +203,8 @@ final class GalaxyProximityPolicy {
         if (lastSampleAt >= 0 && at - lastSampleAt > tuning.sampleAgeMs()) {
             if (tuning.gapRetainMs() > 0 && at - lastSampleAt <= tuning.gapRetainMs()
                     && (visit == Visit.AWAY || visit == Visit.NEAR)) {
-                clearSampleWindowForGap();
+                retainedGaps++;
+                clearSampleWindowForGap(at);
             } else {
                 resetEvidence();
             }
@@ -223,7 +216,7 @@ final class GalaxyProximityPolicy {
         if (visit == Visit.WAITING && !sensitivity.equals(nextSensitivity)) {
             clearSampleWindow();
             sensitivity = nextSensitivity;
-        } else if (tuning.gapRetainMs() > 0 && visit == Visit.AWAY && sensitivity.fallback()
+        } else if (tuning.resolveFallbackProfile() && visit == Visit.AWAY && sensitivity.fallback()
                 && !nextSensitivity.fallback()) {
             sensitivity = nextSensitivity;
         }
@@ -248,8 +241,12 @@ final class GalaxyProximityPolicy {
         int strongest = Math.max(rssi, Math.max(smoothed, median));
         int farLimit = Math.min(farThreshold(sensitivity), farThreshold(nextSensitivity));
         int nextNearDbm = sensitivity.dbm();
+        int farExitLimit = farLimit + tuning.farHysteresisDb();
+        if (sensitivity.pocketUnlock()) {
+            farExitLimit = Math.min(farExitLimit, PocketApproach.threshold(nextNearDbm, farLimit) - 1);
+        }
         boolean far = tuning.farHysteresisDb() > 0 && band == Band.FAR
-                ? strongest <= farLimit + tuning.farHysteresisDb() && rssi < nextNearDbm
+                ? strongest <= farExitLimit && rssi < nextNearDbm
                 : tuning.farHysteresisDb() > 0
                         ? smoothed <= farLimit && median <= farLimit
                                 && rssi <= farLimit + Math.min(2, tuning.farHysteresisDb())
@@ -348,7 +345,7 @@ final class GalaxyProximityPolicy {
         long staleMs = Math.max(tuning.sampleAgeMs(), tuning.gapRetainMs());
         if (lastSampleAt >= 0 && now - lastSampleAt > staleMs) resetEvidence();
         expirePending(now);
-        return rangeLostAt < 0 ? pending : null;
+        return hasFreshSample(now) && rangeLostAt < 0 ? pending : null;
     }
 
     private void expirePending(long now) {
@@ -362,6 +359,11 @@ final class GalaxyProximityPolicy {
     }
 
     boolean recheckingRange(Proposal proposal) { return rangeLostAt >= 0 && pending == proposal; }
+
+    boolean waitingForFreshRange(Proposal proposal, long now) {
+        return pending == proposal && awaitingLock == proposal
+                && (rangeLostAt >= 0L || !hasFreshSample(now));
+    }
 
     void stopWaitingForLock() {
         if (awaitingLock != null && awaitingLock == pending) consume();
@@ -419,10 +421,11 @@ final class GalaxyProximityPolicy {
         consume();
     }
 
-    private void clearSampleWindowForGap() {
+    private void clearSampleWindowForGap(long at) {
         clearApproach();
         resetFilterWindowState();
         if (pending != awaitingLock) consume();
+        else if (pending != null && rangeLostAt < 0L) rangeLostAt = at;
     }
 
     private void resetFilterWindowState() {

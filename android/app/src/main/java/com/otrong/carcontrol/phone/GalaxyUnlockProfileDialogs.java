@@ -68,6 +68,7 @@ final class GalaxyUnlockProfileDialogs {
     }
 
     AlertDialog show() {
+        GarageApp app = (GarageApp) activity.getApplication();
         LinearLayout content = column();
         LinearLayout fallback = surface();
         LinearLayout fallbackRow = row();
@@ -126,6 +127,8 @@ final class GalaxyUnlockProfileDialogs {
         Switch wake = addActionToggle(keyWake, "允许唤醒官方钥匙", officialWakeEnabled.getAsBoolean());
         wake.setEnabled(reviewVehicle != null);
         wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
+        Switch charging = addActionToggle(keyWake, "充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
+        charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
         add(content, keyWake, 8);
 
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
