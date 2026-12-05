@@ -65,7 +65,8 @@ class GalaxyWidgets implements BrandAdapter {
         private final Map<String, LynkWidgets.SlotHistory> lynkSlots = new LinkedHashMap<>();
         private VehicleStatus latest = VehicleStatus.EMPTY;
         private boolean validReading;
-        private long refreshCompletedAt = -1;
+        private long confirmedReadingWall;
+        private long confirmedReadingElapsed = -1;
         private long carImageRevision = -1;
         private CarImage.Packaged carImage;
         private final CarImage.Cache carImageCache = new CarImage.Cache(4);
@@ -78,6 +79,11 @@ class GalaxyWidgets implements BrandAdapter {
             this.id = id;
             this.view = view;
             this.bindings = bindings;
+        }
+
+        private void confirmReadingAt(long receivedAt) {
+            confirmedReadingWall = receivedAt;
+            confirmedReadingElapsed = receivedAt > 0L ? SystemClock.elapsedRealtime() : -1L;
         }
 
         void clearImages() {
@@ -288,7 +294,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (card != null) {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
-            card.refreshCompletedAt = -1;
+            card.confirmReadingAt(0L);
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
@@ -452,7 +458,7 @@ class GalaxyWidgets implements BrandAdapter {
         if (showsUnavailable(card) || config.recognizedIconsOnly() && showsSetup(card)) {
             card.latest = VehicleStatus.EMPTY;
             card.validReading = false;
-            card.refreshCompletedAt = -1;
+            card.confirmReadingAt(0L);
             card.lastMapped = Map.of();
             for (LynkWidgets.SlotHistory slot : card.lynkSlots.values()) slot.label = "";
             card.clearImages();
@@ -487,12 +493,15 @@ class GalaxyWidgets implements BrandAdapter {
         if (!responding) {
             boolean newReading = update.updatedAt() > previousTime
                     && (previousTime > 0L || receivedAt - update.updatedAt() <= PHONE_KEY_LOCK_MAX_AGE_MS);
-            return canLogPush && refresh == null && newReading ? new StatusPush(receivedAt, update.updatedAt()) : null;
+            if (!canLogPush || refresh != null || !newReading) return null;
+            // Only a transition to the current official minute can date a direct push by its receipt.
+            card.confirmReadingAt(confirmedCurrentPush(previousTime, update.updatedAt(), receivedAt) ? receivedAt : 0L);
+            return new StatusPush(receivedAt, update.updatedAt());
         }
         if (refreshResponseConfirmed(refresh.previousTime, update.updatedAt(), refresh.sawLoading)) {
             boolean passive = refresh.observedPassively;
             if (config == BrandConfig.GALAXY || config == BrandConfig.LYNKCO) {
-                card.refreshCompletedAt = SystemClock.elapsedRealtime();
+                card.confirmReadingAt(receivedAt);
             }
             finishRefresh("refreshed", update.updatedAt() > refresh.previousTime
                     ? "已收到更新的车况" : "官方车况刷新已完成");
@@ -506,6 +515,10 @@ class GalaxyWidgets implements BrandAdapter {
 
     static boolean refreshResponseConfirmed(long previousTime, long reportedTime, boolean sawLoading) {
         return reportedTime > 0 && (reportedTime > previousTime || sawLoading && reportedTime == previousTime);
+    }
+
+    static boolean confirmedCurrentPush(long previous, long reported, long received) {
+        return previous > 0L && reported > previous && reported <= received && reported / 60_000L == received / 60_000L;
     }
 
     @Override public Map<CarAction, Control> resolve() {
@@ -730,20 +743,18 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     long freshLockObservedAt(Card card, long now) {
-        long elapsedNow = SystemClock.elapsedRealtime();
-        long reportedAt = card.latest.updatedAt();
-        if (!card.validReading || !lockReadingFresh(reportedAt, card.refreshCompletedAt, now, elapsedNow)) return 0L;
-        long refreshWallMs = card.refreshCompletedAt > 0L
-                ? now - Math.max(0L, elapsedNow - card.refreshCompletedAt) : 0L;
-        return Math.max(reportedAt, refreshWallMs);
+        return card.validReading ? lockObservedAt(card.latest.updatedAt(), card.confirmedReadingWall,
+                card.confirmedReadingElapsed, now, SystemClock.elapsedRealtime()) : 0L;
     }
 
-    static boolean lockReadingFresh(long reportedAt, long completedAt, long now, long elapsedNow) {
-        if (reportedAt <= 0 || reportedAt > now) return false;
-        long officialAge = now - reportedAt;
-        long refreshAge = elapsedNow - completedAt;
-        return (completedAt >= 0 && refreshAge >= 0 && refreshAge <= PHONE_KEY_LOCK_MAX_AGE_MS)
-                || (officialAge >= 0 && officialAge <= PHONE_KEY_LOCK_MAX_AGE_MS);
+    static long lockObservedAt(long reported, long received, long receivedElapsed, long now, long elapsedNow) {
+        if (reported <= 0 || reported > now) return 0L;
+        long official = now - reported <= PHONE_KEY_LOCK_MAX_AGE_MS ? reported : 0L;
+        long age = elapsedNow - receivedElapsed;
+        if (received > 0 && received <= now && receivedElapsed >= 0 && age >= 0 && age <= PHONE_KEY_LOCK_MAX_AGE_MS) {
+            return Math.max(official, received);
+        }
+        return official;
     }
 
     boolean clickAuthorizedControl(CarAction action, Target authorized) {

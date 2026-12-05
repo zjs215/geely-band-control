@@ -2,6 +2,7 @@ package com.otrong.carcontrol.phone;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -15,15 +16,23 @@ public final class GalaxyWidgetRefreshTest {
     }
 
     @Test public void confirmedResponseKeepsAnOldReportedTimeUsableForFortyFiveSeconds() {
-        assertTrue(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 120_000, 55_000));
-        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 120_000, 55_001));
-        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, -1, 120_000, 10_000));
-        assertFalse(GalaxyWidgets.lockReadingFresh(0, 10_000, 120_000, 10_000));
+        assertEquals(75_000, GalaxyWidgets.lockObservedAt(60_000, 75_000, 10_000, 120_000, 55_000));
+        assertEquals(0, GalaxyWidgets.lockObservedAt(60_000, 75_000, 10_000, 120_000, 55_001));
+        assertEquals(0, GalaxyWidgets.lockObservedAt(60_000, 0, -1, 120_000, 10_000));
+        assertEquals(0, GalaxyWidgets.lockObservedAt(0, 75_000, 10_000, 120_000, 10_000));
     }
 
     @Test public void independentlyFreshOfficialTimeIsStillUsable() {
-        assertTrue(GalaxyWidgets.lockReadingFresh(60_000, -1, 90_000, 10_000));
-        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, -1, 59_999, 10_000));
-        assertFalse(GalaxyWidgets.lockReadingFresh(60_000, 10_000, 59_999, 10_001));
+        assertEquals(60_000, GalaxyWidgets.lockObservedAt(60_000, 0, -1, 90_000, 10_000));
+        assertEquals(0, GalaxyWidgets.lockObservedAt(60_000, 0, -1, 59_999, 10_000));
+        assertEquals(0, GalaxyWidgets.lockObservedAt(60_000, 65_000, 10_000, 59_999, 10_001));
+    }
+
+    @Test public void currentMinutePushRequiresANewerOfficialTimestamp() {
+        assertTrue(GalaxyWidgets.confirmedCurrentPush(60_000, 120_000, 179_999));
+        assertFalse(GalaxyWidgets.confirmedCurrentPush(120_000, 120_000, 155_000));
+        assertFalse(GalaxyWidgets.confirmedCurrentPush(60_000, 120_000, 180_000));
+        assertFalse(GalaxyWidgets.confirmedCurrentPush(0, 120_000, 140_000));
+        assertFalse(GalaxyWidgets.confirmedCurrentPush(60_000, 120_000, 119_999));
     }
 }

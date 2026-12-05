@@ -211,7 +211,17 @@ public final class LynkCardInstrumentation extends Instrumentation {
         view.updateAppWidget(refreshFrame(resources, oldTime, true, false));
         view.updateAppWidget(refreshFrame(resources, oldTime, false, false));
         expect(delayed.equals(List.of("refreshed")), "use the completed refresh after the delayed click binding");
-
+        long beforePush = System.currentTimeMillis();
+        String currentMinute = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT));
+        view.updateAppWidget(refreshFrame(resources, currentMinute, false, false));
+        expect(pushes.size() == 2 && pushes.get(1).officialAt() > reading, "advancing passive push");
+        var pushed = pushes.get(1);
+        long observed = widgets.freshLockObservedAt(card, System.currentTimeMillis());
+        long expected = pushed.receivedAt() - pushed.officialAt() < 60_000L ? pushed.receivedAt() : 0L;
+        expect(pushed.receivedAt() >= beforePush && observed == expected, "order fresh lock by receipt after reconnect");
+        view.updateAppWidget(refreshFrame(resources, currentMinute, false, false));
+        expect(pushes.size() == 2 && widgets.freshLockObservedAt(card, System.currentTimeMillis()) == observed,
+                "repeated idle frame does not renew lock evidence");
     }
 
     private static RemoteViews refreshFrame(Resources resources, String reading, boolean loading, boolean authLoading) {

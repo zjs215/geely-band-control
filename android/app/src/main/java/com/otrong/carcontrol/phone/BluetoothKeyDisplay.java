@@ -43,6 +43,8 @@ final class BluetoothKeyDisplay {
             if (proposal.lateConnection()) return "已确认靠近和本车连接，正在核对锁态";
             return "已确认靠近，正在核对解锁条件";
         }
+        String reconnect = engine.reconnectProgress();
+        if (!reconnect.isEmpty()) return reconnect;
         return switch (engine.activePolicy(ControlDirection.UNLOCK).visit()) {
             case WAITING, LEFT -> "等待连续远场";
             case AWAY -> "已确认远场，等待稳定靠近";

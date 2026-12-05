@@ -136,10 +136,10 @@ public class MiHomeNotificationListener extends NotificationListenerService {
     }
 
     /** Optional identity evidence from an already enabled listener. Does not dispatch notification actions. */
-    static boolean identifiesCurrentLynkPeer(String address) {
+    static boolean identifiesCurrentKeyPeer(BrandConfig brand, String address) {
         MiHomeNotificationListener listener = bound;
-        if (listener == null || !listener.app().voiceListenerConnected() || listener.app().brand != BrandConfig.LYNKCO) return false;
-        var notices = new OfficialKeyNotifications(BrandConfig.LYNKCO.packageName);
+        if (listener == null || !listener.app().voiceListenerConnected() || listener.app().brand != brand) return false;
+        var notices = new OfficialKeyNotifications(brand.packageName);
         listener.refreshKeyNotifications(notices);
         return notices.identifies(address, System.currentTimeMillis());
     }

@@ -47,12 +47,14 @@ final class GalaxyProximityPolicy {
         Band(String label) { this.label = label; }
     }
     private record Sample(long at, int rssi) {}
-    enum ProposalSource { STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE }
-    record Proposal(ControlDirection direction, long at, ProposalSource source) {
+    enum ProposalSource { STANDARD, APPROACH_FALLBACK, LATE_CONNECTION, RECONNECTED_RETURN, POCKET_UNLOCK, POCKET_RESUME, POCKET_DEPARTURE }
+    record Proposal(ControlDirection direction, long at, ProposalSource source, long readbackSince) {
+        Proposal(ControlDirection direction, long at, ProposalSource source) { this(direction, at, source, at); }
         Proposal(ControlDirection direction, long at) { this(direction, at, ProposalSource.STANDARD); }
         boolean approachFallback() { return source == ProposalSource.APPROACH_FALLBACK; }
-        boolean lateConnection() { return source == ProposalSource.LATE_CONNECTION; }
-        long minimumLockObservedAt(long wall, long elapsed) { return lateConnection() ? wall - (elapsed - at) : 0L; }
+        boolean reconnectedReturn() { return source == ProposalSource.RECONNECTED_RETURN; }
+        boolean lateConnection() { return source == ProposalSource.LATE_CONNECTION || reconnectedReturn(); }
+        long minimumLockObservedAt(long wall, long elapsed) { return lateConnection() ? wall - (elapsed - readbackSince) : 0L; }
         boolean pocketUnlock() { return source == ProposalSource.POCKET_UNLOCK; }
         boolean pocketResume() { return source == ProposalSource.POCKET_RESUME; }
         boolean pocketDeparture() { return source == ProposalSource.POCKET_DEPARTURE; }
@@ -105,8 +107,13 @@ final class GalaxyProximityPolicy {
                 && lastSampleAt - bandSince >= tuning.nearDwellMs() && sensitivity.equals(choice);
     }
 
-    void proposeLateConnection(long at) {
-        pending = new Proposal(ControlDirection.UNLOCK, at, ProposalSource.LATE_CONNECTION);
+    void proposeLateConnection(long at, long returnSince) {
+        pending = returnSince < 0 ? new Proposal(ControlDirection.UNLOCK, at, ProposalSource.LATE_CONNECTION)
+                : new Proposal(ControlDirection.UNLOCK, at, ProposalSource.RECONNECTED_RETURN, returnSince);
+    }
+
+    void cancelReconnectedReturn() {
+        if (pending != null && pending.reconnectedReturn()) consume();
     }
 
     void resumePocketApproach(long at) {
@@ -162,7 +169,8 @@ final class GalaxyProximityPolicy {
         // An owner can return after a confirmed departure while the standard far rearm is still pending.
         boolean trackApproach = allowApproachFallback && canTrackApproach()
                 && (visit == Visit.WAITING || sensitivity.equals(nextSensitivity));
-        if (trackApproach && !sensitivity.equals(nextSensitivity)) {
+        // The first broadcast and the following connection must use the same selected near threshold.
+        if (visit == Visit.WAITING && !sensitivity.equals(nextSensitivity)) {
             clearSampleWindow();
             sensitivity = nextSensitivity;
         }
@@ -288,7 +296,7 @@ final class GalaxyProximityPolicy {
 
     /** A new source must establish its own dwell. Keep the confirmed visit for the same vehicle. */
     void changeSampleSource() {
-        if (pending != null && pending.approachFallback()) visit = Visit.WAITING;
+        if (pending != null && (pending.approachFallback() || pending.reconnectedReturn())) visit = Visit.WAITING;
         else if (pending != null) visit = pending.direction() == ControlDirection.UNLOCK ? Visit.AWAY : Visit.NEAR;
         clearSampleWindow();
     }
