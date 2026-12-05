@@ -9,6 +9,8 @@ final class GalaxyKeyLockDeliveryPolicy {
     static final long RETRY_DELAY_MS = 6_000L;
     static final long MAX_RETRY_WINDOW_MS = 15_000L;
     static final long MAX_CONFIRMED_LOCK_AGE_MS = 90_000L;
+    static final long UNLOCK_REFRESH_WAIT_MS = 3_500L;
+    static final long PRE_REFRESH_COOLDOWN_MS = 20_000L;
 
     record LockEvidence(boolean known, boolean locked, boolean conflict, long observedWallMs) {
         static final LockEvidence UNKNOWN = new LockEvidence(false, false, false, 0L);
@@ -104,5 +106,30 @@ final class GalaxyKeyLockDeliveryPolicy {
     static boolean confirmsUnlockedAfter(LockEvidence evidence, long afterWallMs, long nowWallMs) {
         return hasFreshConfirmedLock(evidence.known() && !evidence.conflict() && !evidence.locked(),
                 evidence.observedWallMs(), afterWallMs, nowWallMs);
+    }
+
+    static boolean canStartPreRefresh(boolean unlockEnabled, boolean unlockChosen,
+                                      boolean signatureReady, boolean controlReady,
+                                      boolean approaching, boolean refreshInFlight,
+                                      long lastRefreshStartedAtMs, long nowElapsedMs) {
+        if (!unlockEnabled || unlockChosen || !signatureReady || !controlReady
+                || !approaching || refreshInFlight) {
+            return false;
+        }
+        return lastRefreshStartedAtMs <= 0L
+                || nowElapsedMs < lastRefreshStartedAtMs
+                || (nowElapsedMs - lastRefreshStartedAtMs) >= PRE_REFRESH_COOLDOWN_MS;
+    }
+
+    static boolean allowStaleUnlockFallback(boolean unlockDirection,
+                                            boolean refreshAttempted,
+                                            boolean refreshFinishedWithoutFreshReading,
+                                            long refreshStartedAtMs,
+                                            long nowElapsedMs) {
+        if (!unlockDirection || !refreshAttempted) return false;
+        if (refreshFinishedWithoutFreshReading) return true;
+        return refreshStartedAtMs > 0L
+                && nowElapsedMs >= refreshStartedAtMs
+                && (nowElapsedMs - refreshStartedAtMs) >= UNLOCK_REFRESH_WAIT_MS;
     }
 }

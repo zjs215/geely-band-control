@@ -86,6 +86,7 @@ final class ReconnectVisit {
 
     String reason() { return reason; }
     String progress() { return offline == null ? "" : reason; }
+    boolean isRechecking() { return offline != null && verifiedSince >= 0; }
 
     /** A return requires the new link's own verified sample window and stable near measurement. */
     long confirmNear(CarTransport.Sample sample, GalaxyUnlockProfiles.Choice choice, long revision,

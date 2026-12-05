@@ -94,9 +94,7 @@ public final class LynkKeyService extends Service {
     private boolean triedLocationForeground;
     private PowerManager.WakeLock rangingWake;
     private long nextWakeRenewAt;
-    private GalaxyProximityPolicy.Proposal refreshingProposal;
-    private boolean proposalRefreshInFlight;
-    private GalaxyProximityPolicy.Proposal failedRefreshProposal;
+    private final KeyLockRefreshCoordinator refreshCoordinator = new KeyLockRefreshCoordinator();
     private PendingDisconnectLock pendingDisconnectLock;
     private boolean disconnectRefreshInFlight;
     private boolean disconnectRefreshFailed;
@@ -516,7 +514,7 @@ public final class LynkKeyService extends Service {
         pocket.reset();
         wakeVisit.reset();
         reconnectDiscovery.clear();
-        clearProposalRefreshState();
+        refreshCoordinator.resetAll();
         engine.setAclConnected(false, now);
         engine.resetRangingAfterDisconnect(now);
         connectedRssi.stop();
@@ -532,7 +530,7 @@ public final class LynkKeyService extends Service {
             manualDispatchSeq = app.actions.nonProximityDispatchSeq();
             manualOverride = true;
             clearDisconnectLockGrace();
-            clearProposalRefreshState();
+            refreshCoordinator.resetAll();
             var inProgress = engine.observed();
             if (inProgress != null) engine.recordUnlockEnd(inProgress, "其他车控操作已中断本轮解锁");
             engine.consumeProposal(ControlDirection.UNLOCK);
@@ -557,9 +555,10 @@ public final class LynkKeyService extends Service {
             reportAction(actionLabel(previous), new ActionRouter.DispatchResult("blocked", ended));
         }
         if (proposal != null) {
-            evaluateProposal(proposal);
+            evaluateProposal(proposal, now);
         } else {
-            clearProposalRefreshState();
+            refreshCoordinator.clearProposalOnly();
+            maybePreRefreshUnlockCard(now, time, app.lynkKey.cardState());
             evaluatePendingDisconnectLock(now);
             if (!app.lynkKey.current(run)) return;
         }
@@ -622,7 +621,7 @@ public final class LynkKeyService extends Service {
                 engine.recentTransitions(), broadcastDistance.recentTransitions());
     }
 
-    private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal) {
+    private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal, long now) {
         var card = app.lynkKey.cardState();
         if (awaitingSameCardRefresh(card)) {
             engine.setWaitingReason(proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待领克小组件同步车况");
@@ -633,7 +632,7 @@ public final class LynkKeyService extends Service {
         ControlDirection direction = proposal.direction();
         if (manualOverride || (direction == ControlDirection.LOCK ? !lockChoiceStillMatches()
                 : engine.blocksUnlockProposal(proposal) || !unlockChoiceStillMatches(proposal.pocketUnlock()))) {
-            clearProposalRefreshState();
+            refreshCoordinator.resetAll();
             if (!engine.blocksUnlockProposal(proposal)) {
                 engine.recordUnlockEnd(proposal, manualOverride ? "其他车控操作已中断本轮解锁" : "当前解锁方案已变化");
             }
@@ -643,14 +642,17 @@ public final class LynkKeyService extends Service {
         if (!sameVehicle || !app.lynkKey.verifiedAddress(run.address())) return;
         String action = actionLabel(proposal);
         if (vehicleDriving()) {
-            clearProposalRefreshState();
+            refreshCoordinator.resetAll();
             String reason = "车辆显示行驶中，已跳过";
             engine.recordUnlockEnd(proposal, reason);
             engine.consumeProposal(proposal);
             reportAction(action, new ActionRouter.DispatchResult("blocked", reason));
             return;
         }
-        if (proposalRefreshInFlight && refreshingProposal == proposal) {
+        boolean allowStale = direction == ControlDirection.LOCK
+                ? refreshCoordinator.failedForLock(proposal)
+                : refreshCoordinator.allowStaleForUnlock(proposal, now);
+        if (refreshCoordinator.shouldWaitWhileRefreshing(proposal, now)) {
             engine.setWaitingReason("正在主动刷新领克卡片车况");
             engine.markWaitingForLockReadback();
             return;
@@ -662,7 +664,9 @@ public final class LynkKeyService extends Service {
         long rangingRevision = engine.rangingRevision();
         int departureDbm = proposal.pocketDeparture() ? engine.pocketDepartureDbm() : Integer.MIN_VALUE;
         long dispatchWall = System.currentTimeMillis();
-        boolean allowStaleForLock = direction == ControlDirection.LOCK && failedRefreshProposal == proposal;
+        boolean staleUnlockFallback = direction == ControlDirection.UNLOCK && allowStale
+                && app.widgets instanceof LynkWidgets lynkWidgets
+                && needsStaleUnlockFallback(lynkWidgets, proposal, dispatchWall, now);
         var result = app.actions.executeLynkAutoLock(requestedRun, direction,
                 proposal.approachFallback() || proposal.pocketUnlock() || proposal.pocketResume() || proposal.lateConnection(),
                 proposal.minimumLockObservedAt(dispatchWall, SystemClock.elapsedRealtime()),
@@ -672,20 +676,29 @@ public final class LynkKeyService extends Service {
                 () -> app.lynkKey.current(requestedRun) && run == requestedRun && engine == requestedEngine
                         && selectionRevision == profiles.selectionRevision()
                         && dispatchSequence == app.actions.nonProximityDispatchSeq() && eligible(proposal)
-                        && canConfirmProposal(proposal, rangingRevision, departureDbm),
-                allowStaleForLock);
+                        && canConfirmProposal(proposal, rangingRevision, departureDbm, allowStale),
+                allowStale);
         if ("waiting".equals(result.state())) {
             engine.setWaitingReason(result.note());
             return;
         }
         if ("readback".equals(result.state())) {
-            if (refreshingProposal != proposal) triggerProposalRefresh(requestedRun, proposal);
+            if (direction == ControlDirection.UNLOCK && allowStale) {
+                engine.setWaitingReason(refreshCoordinator.inFlight() ? "正在主动刷新领克卡片车况" : result.note());
+                engine.markWaitingForLockReadback();
+                return;
+            }
+            triggerProposalRefresh(requestedRun, proposal, now);
             engine.setWaitingReason(proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : result.note());
             engine.markWaitingForLockReadback();
             return;
         }
-        clearProposalRefreshState();
+        refreshCoordinator.resetAll();
         boolean delivered = "dispatched".equals(result.state());
+        if (delivered && staleUnlockFallback) {
+            engine.recordStaleUnlockFallback(proposal);
+            app.appendEvent("刷新超时已降级解锁", "领克卡片刷新较慢，已按刷新前「已锁」状态点按解锁", false);
+        }
         if (!delivered) engine.recordUnlockEnd(proposal, result.note());
         if (delivered && proposal.pocketUnlock()) {
             engine.markPocketUnlocked(proposal, SystemClock.elapsedRealtime(), dispatchWall, true);
@@ -704,21 +717,42 @@ public final class LynkKeyService extends Service {
         }
     }
 
-    private void clearProposalRefreshState() {
-        refreshingProposal = null;
-        proposalRefreshInFlight = false;
-        failedRefreshProposal = null;
+    private void maybePreRefreshUnlockCard(long now, LocalDateTime time, LynkKeyAutomation.CardState card) {
+        if (!sameVehicle || !app.lynkKey.verifiedAddress(run.address()) || manualOverride
+                || manualDispatchSeq != app.actions.nonProximityDispatchSeq()) {
+            return;
+        }
+        boolean unlockActive = run.unlock() && profiles.canUnlockAt(time) && window.phase() == KeyRangingWindow.Phase.ACTIVE;
+        boolean signatureReady = card == LynkKeyAutomation.CardState.READY && app.widgets instanceof LynkWidgets;
+        boolean controlReady = app.actions.controlPause() == ActionRouter.ControlPause.NONE && !vehicleDriving();
+        if (!GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                unlockActive, engine.unlockPathChosenThisApproach(),
+                signatureReady, controlReady, engine.shouldPreRefreshForUnlock(now),
+                refreshCoordinator.inFlight(), refreshCoordinator.lastPreRefreshStartedAtMs(), now)) {
+            return;
+        }
+        if (!((LynkWidgets) app.widgets).checkAutomaticLock(System.currentTimeMillis()).needsRefresh()) return;
+        var requestedRun = run;
+        long token = refreshCoordinator.startPreRefresh(now);
+        app.actions.refresh((state, note) -> {
+            refreshCoordinator.complete(token, "refreshed".equals(state));
+            if (app.lynkKey.current(requestedRun) && run == requestedRun) scheduleNow();
+        });
     }
 
-    private void triggerProposalRefresh(LynkKeyAutomation.Run expectedRun, GalaxyProximityPolicy.Proposal proposal) {
-        refreshingProposal = proposal;
-        failedRefreshProposal = null;
-        proposalRefreshInFlight = true;
+    private static boolean needsStaleUnlockFallback(LynkWidgets widgets, GalaxyProximityPolicy.Proposal proposal,
+                                                  long wall, long elapsed) {
+        var strict = widgets.checkAutomaticLock(wall);
+        if (strict.needsRefresh()) return true;
+        return proposal.lateConnection() && strict.observedAt() < proposal.minimumLockObservedAt(wall, elapsed);
+    }
+
+    private void triggerProposalRefresh(LynkKeyAutomation.Run expectedRun, GalaxyProximityPolicy.Proposal proposal,
+                                        long now) {
+        long token = refreshCoordinator.startOrAdoptProposalRefresh(proposal, now);
+        if (token == 0L) return;
         app.actions.refresh((state, note) -> {
-            if (refreshingProposal == proposal) {
-                proposalRefreshInFlight = false;
-                if (!"refreshed".equals(state)) failedRefreshProposal = proposal;
-            }
+            refreshCoordinator.complete(token, "refreshed".equals(state));
             if (app.lynkKey.current(expectedRun) && run == expectedRun) scheduleNow();
         });
     }
@@ -845,10 +879,14 @@ public final class LynkKeyService extends Service {
     }
 
     private GalaxyKeyLockDeliveryPolicy.LockEvidence pocketLockEvidence(long nowWall) {
+        return pocketLockEvidence(nowWall, null);
+    }
+
+    private GalaxyKeyLockDeliveryPolicy.LockEvidence pocketLockEvidence(long nowWall, ControlDirection allowStaleDirection) {
         if (!app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) {
             return GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN;
         }
-        var check = widgets.checkAutomaticLock(nowWall);
+        var check = widgets.checkAutomaticLock(nowWall, allowStaleDirection);
         return check.locked() == null ? GalaxyKeyLockDeliveryPolicy.LockEvidence.UNKNOWN
                 : new GalaxyKeyLockDeliveryPolicy.LockEvidence(true, check.locked(), check.observedAt());
     }
@@ -857,10 +895,12 @@ public final class LynkKeyService extends Service {
         if (!proposal.pocketDeparture()) return true;
         long wall = System.currentTimeMillis();
         return manualDispatchSeq == app.actions.nonProximityDispatchSeq()
-                && GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(pocketLockEvidence(wall), engine.pocketUnlockDispatchWall(), wall);
+                && GalaxyKeyLockDeliveryPolicy.confirmsUnlockedAfter(
+                        pocketLockEvidence(wall, null), engine.pocketUnlockDispatchWall(), wall);
     }
 
-    private boolean canConfirmProposal(GalaxyProximityPolicy.Proposal proposal, long rangeRevision, int departureDbm) {
+    private boolean canConfirmProposal(GalaxyProximityPolicy.Proposal proposal, long rangeRevision, int departureDbm,
+                                       boolean allowStale) {
         if (proposal.pocketUnlock()) {
             return engine.canConfirmPocketUnlock(proposal, chooseUnlockProfile(LocalDateTime.now()),
                     pocket.coveredSince(), SystemClock.elapsedRealtime());
@@ -869,9 +909,12 @@ public final class LynkKeyService extends Service {
         if (proposal.pocketResume() && engine.rangingRevision() != rangeRevision) return false;
         if (proposal.lateConnection()) {
             long wall = System.currentTimeMillis();
-            var evidence = pocketLockEvidence(wall);
-            if (engine.rangingRevision() != rangeRevision || !evidence.known() || !evidence.locked()
-                    || evidence.observedWallMs() < proposal.minimumLockObservedAt(wall, SystemClock.elapsedRealtime())) return false;
+            boolean fallbackUnlock = allowStale && proposal.direction() == ControlDirection.UNLOCK;
+            var evidence = pocketLockEvidence(wall, fallbackUnlock ? ControlDirection.UNLOCK : null);
+            if (engine.rangingRevision() != rangeRevision || !evidence.known() || !evidence.locked()) return false;
+            if (!fallbackUnlock && evidence.observedWallMs() < proposal.minimumLockObservedAt(wall, SystemClock.elapsedRealtime())) {
+                return false;
+            }
         }
         if (proposal.pocketDeparture() && (engine.rangingRevision() != rangeRevision
                 || policy.smoothedRssi() > departureDbm)) return false;
@@ -940,7 +983,7 @@ public final class LynkKeyService extends Service {
         triedLocationForeground = false;
         transport.stop(this);
         if (connectedRssi != null) connectedRssi.stop();
-        clearProposalRefreshState();
+        refreshCoordinator.resetAll();
         clearDisconnectLockGrace();
         releaseWake();
     }

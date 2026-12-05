@@ -96,6 +96,10 @@ final class PocketApproach {
         return confirmationUntil >= now && fresh(now);
     }
 
+    boolean isApproaching(long now) {
+        return confirmationPending(now) || proposal != null || (nearSince >= 0 && fresh(now));
+    }
+
     boolean delivered(GalaxyProximityPolicy.Proposal sent, long now, boolean awaitConfirmation) {
         if (proposal != sent || !fresh(now)) return false;
         if (awaitConfirmation) confirmationUntil = now + CONFIRMATION_MS;

@@ -136,6 +136,11 @@ final class GalaxyProximityPolicy {
                 && lastSampleAt - bandSince >= tuning.nearDwellMs() && sensitivity.equals(choice);
     }
 
+    boolean approachingNear(long now) {
+        return hasFreshSample(now) && band == Band.NEAR
+                && (visit == Visit.AWAY || (canTrackApproach() && approachCrossedMiddle));
+    }
+
     void proposeLateConnection(long at, long returnSince) {
         pending = returnSince < 0 ? new Proposal(ControlDirection.UNLOCK, at, ProposalSource.LATE_CONNECTION)
                 : new Proposal(ControlDirection.UNLOCK, at, ProposalSource.RECONNECTED_RETURN, returnSince);

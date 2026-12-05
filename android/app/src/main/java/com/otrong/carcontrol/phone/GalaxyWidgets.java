@@ -789,16 +789,20 @@ class GalaxyWidgets implements BrandAdapter {
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
-        return checkGalaxyPhoneLock(now, false);
+        return checkGalaxyPhoneLock(now, (ControlDirection) null);
     }
 
     PhoneLockCheck checkGalaxyPhoneLock(long now, boolean allowStaleForLock) {
+        return checkGalaxyPhoneLock(now, allowStaleForLock ? ControlDirection.LOCK : null);
+    }
+
+    PhoneLockCheck checkGalaxyPhoneLock(long now, ControlDirection allowStaleDirection) {
         Card card = primary();
         if (config != BrandConfig.GALAXY || card == null) {
             return new PhoneLockCheck(null, "请先绑定银河官方小组件");
         }
         long observedAtWallMs = freshLockObservedAt(card, now);
-        boolean fallbackValidReading = observedAtWallMs <= 0L && allowStaleForLock && card.validReading;
+        boolean fallbackValidReading = observedAtWallMs <= 0L && allowStaleDirection != null && card.validReading;
         if (observedAtWallMs <= 0L && !fallbackValidReading) {
             return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
         }
@@ -821,8 +825,11 @@ class GalaxyWidgets implements BrandAdapter {
             return new PhoneLockCheck(null, "官方卡片车锁方向未证实，需核对");
         }
         if (observedAtWallMs <= 0L) {
-            if (liveDirection != ControlDirection.LOCK) {
-                return new PhoneLockCheck(null, "请刷新银河车况后重新核对解锁状态", true);
+            if (liveDirection != allowStaleDirection) {
+                return new PhoneLockCheck(null,
+                        allowStaleDirection == ControlDirection.UNLOCK
+                                ? "请刷新银河车况后重新核对解锁状态" : "请刷新银河车况后重新核对上锁状态",
+                        true);
             }
             observedAtWallMs = card.latest.updatedAt();
         }

@@ -82,4 +82,21 @@ public final class GalaxyKeyLockDeliveryPolicyTest {
         assertFalse(sameTimeConflict.known());
         assertTrue(sameTimeConflict.conflict());
     }
+
+    @Test public void allowsPreRefreshDuringApproachWithCooldownAndUnlockFallbackAfterWait() {
+        assertTrue(GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                true, false, true, true, true, false, 0L, 1_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                true, false, true, true, true, false, 1_000L, 20_999L));
+        assertTrue(GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                true, false, true, true, true, false, 1_000L, 21_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.canStartPreRefresh(
+                true, false, true, true, false, false, 0L, 25_000L));
+
+        assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, false, true, 1_000L, 5_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(false, true, true, 1_000L, 5_000L));
+        assertFalse(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 4_499L));
+        assertTrue(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, false, 1_000L, 4_500L));
+        assertTrue(GalaxyKeyLockDeliveryPolicy.allowStaleUnlockFallback(true, true, true, 1_000L, 1_500L));
+    }
 }

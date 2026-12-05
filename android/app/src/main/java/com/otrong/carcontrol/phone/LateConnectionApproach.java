@@ -78,6 +78,8 @@ final class LateConnectionApproach {
         if (lastConnectionAt >= 0) end("连接态测距中断");
     }
 
+    boolean isConfirming() { return plan != null && lastConnectionAt >= 0; }
+
     String endedReason() { return endedReason; }
 
     private boolean matches(CarTransport.Sample sample, GalaxyUnlockProfiles.Choice choice) {

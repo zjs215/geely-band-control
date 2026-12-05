@@ -242,6 +242,18 @@ final class CarProximityEngine {
         return unlockPath != UnlockPath.NONE;
     }
 
+    boolean shouldPreRefreshForUnlock(long nowElapsedMs) {
+        if (unlockPathChosenThisApproach() || upcoming == null) return false;
+        if (reconnectVisit.isRechecking() || lateConnection.isConfirming()) return true;
+        return pocketApproach.isApproaching(nowElapsedMs) || unlockPolicy.approachingNear(nowElapsedMs);
+    }
+
+    void recordStaleUnlockFallback(GalaxyProximityPolicy.Proposal proposal) {
+        if (proposal != null && proposal.direction() == ControlDirection.UNLOCK) {
+            recordTransition("PROPOSAL:UNLOCK", "STALE_FALLBACK", "刷新超时，按刷新前已锁状态执行");
+        }
+    }
+
     void beginDepartureFarRun() {
         departureFarRun = lockPolicy.signalBand() == GalaxyProximityPolicy.Band.FAR;
     }
