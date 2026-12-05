@@ -42,4 +42,13 @@ public final class GalaxyWidgetRefreshTest {
         assertTrue(GalaxyWidgets.confirmedLivePush(120_000, 120_000, 155_000, true));
         assertFalse(GalaxyWidgets.confirmedLivePush(120_000, 120_000, 155_000, false));
     }
+
+    @Test public void cardSignatureToleratesRefreshedInstallTimestampForSameAppVersionAndCarImage() {
+        assertTrue(GalaxyWidgets.sameAppVersionAndCarImage("1590:100:imgA", "1590:100:imgA"));
+        assertTrue(GalaxyWidgets.sameAppVersionAndCarImage("1590:100:imgA", "1590:999:imgA"));
+        assertTrue(GalaxyWidgets.sameAppVersionAndCarImage("1590:100:0:imgA", "1590:999:imgA"));
+        assertFalse(GalaxyWidgets.sameAppVersionAndCarImage("1590:100:imgA", "1591:999:imgA"));
+        assertFalse(GalaxyWidgets.sameAppVersionAndCarImage("1590:100:imgA", "1590:999:imgB"));
+        assertFalse(GalaxyWidgets.sameAppVersionAndCarImage("", "1590:999:imgA"));
+    }
 }

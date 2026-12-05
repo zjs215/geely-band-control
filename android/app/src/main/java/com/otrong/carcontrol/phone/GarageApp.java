@@ -135,6 +135,7 @@ public final class GarageApp extends Application {
         if (modules.hasBrand()) {
             widgets = createWidgets();
             restoreControlAuthorization();
+            main.post(this::tryResumeKeyMonitoring);
         }
     }
 
@@ -505,6 +506,7 @@ public final class GarageApp extends Application {
         updateWidgetListening();
         if (visible && carKey != null) carKey.recheckMonitoring();
         if (opening && lynkKey.run() != null) lynkKey.recheckMonitoring();
+        if (visible) tryResumeKeyMonitoring();
     }
 
     boolean wearServiceEnabled() { return modules.wearEnabled(); }
@@ -537,9 +539,11 @@ public final class GarageApp extends Application {
     void updateWidgetListening() {
         if (widgets == null) return;
         boolean armed = isArmed();
+        boolean monitoringKey = armed || hasDeferredControlAuthorization();
         widgets.setListening(ControlPolicy.shouldListenWidgets(
                 screenVisible, serviceRunning, voiceEnabled() && voiceListenerConnected, armed)
-                || armed && (carKey != null && carKey.running() || lynkKey.run() != null));
+                || monitoringKey && (carKey != null && (carKey.running() || carKey.wantsMonitoring())
+                || lynkKey.run() != null || lynkKey.wantsMonitoring()));
     }
 
     void galaxyProximityChanged() {
@@ -548,12 +552,34 @@ public final class GarageApp extends Application {
         changed();
     }
 
+    boolean hasDeferredControlAuthorization() {
+        return armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                && widgets != null && widgets.primary() == null
+                && brand.brand.name().equals(prefs.getString(ARMED_BRAND, ""))
+                && widgets.hasPersistedCard(armedCardId);
+    }
+
+    void tryResumeKeyMonitoring() {
+        if (widgets == null || needsBrandSelection()) return;
+        if (widgets.primary() == null && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID
+                && widgets.hasPersistedCard(armedCardId)) {
+            widgets.restore();
+        }
+        if (!isArmed()) return;
+        if (brand == BrandConfig.LYNKCO) {
+            lynkKey.resumeMonitoring();
+        } else if (hasCarKey()) {
+            GalaxyProximity key = openCarKey();
+            if (key != null) key.resumeMonitoring();
+        }
+    }
+
     private void restoreControlAuthorization() {
         armedCardId = prefs.getInt(ARMED_CARD_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
         if (armedCardId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
         if (brand.brand.name().equals(prefs.getString(ARMED_BRAND, ""))) {
             widgets.restore();
-            if (isArmed()) {
+            if (isArmed() || hasDeferredControlAuthorization()) {
                 updateWidgetListening();
                 return;
             }
@@ -635,9 +661,17 @@ public final class GarageApp extends Application {
     }
 
     private void onWidgetChange(int id) {
-        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()) disarm();
+        if (widgets != null && widgets.primary() == null
+                && armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && widgets.hasPersistedCard(armedCardId)) {
+            widgets.restore();
+        }
+        if (armedCardId != AppWidgetManager.INVALID_APPWIDGET_ID && !isArmed()
+                && !hasDeferredControlAuthorization()) {
+            disarm();
+        }
         if (lynkKey.run() != null && lynkKey.cardState() == LynkKeyAutomation.CardState.NEEDS_REVIEW) lynkKey.revokeWidget();
         actions.onWidgetChange(id);
+        tryResumeKeyMonitoring();
         changed();
     }
 

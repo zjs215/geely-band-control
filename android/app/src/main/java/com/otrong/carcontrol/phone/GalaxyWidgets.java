@@ -759,6 +759,35 @@ class GalaxyWidgets implements BrandAdapter {
         return image == null || card.carImageRevision != card.view.revision ? "" : identity + ":" + image.hash();
     }
 
+    static boolean sameAppVersionAndCarImage(String saved, String live) {
+        if (saved == null || live == null || saved.isEmpty() || live.isEmpty()) return false;
+        if (saved.equals(live)) return true;
+        String[] savedParts = saved.split(":");
+        String[] liveParts = live.split(":");
+        if (savedParts.length == 3 && liveParts.length == 3) {
+            return savedParts[0].equals(liveParts[0]) && savedParts[2].equals(liveParts[2]);
+        }
+        // Tolerate legacy 4-segment signatures (version:updateTime:nightMask:hash) and updateTime refreshes.
+        return savedParts.length == 4 && liveParts.length == 3
+                && savedParts[0].equals(liveParts[0])
+                && savedParts[3].equals(liveParts[2]);
+    }
+
+    boolean hasPersistedCard(int cardId) {
+        if (cardId == AppWidgetManager.INVALID_APPWIDGET_ID) return false;
+        if (cards.containsKey(cardId)) return true;
+        try {
+            JSONArray saved = new JSONArray(prefs.getString(cardsKey, "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                if (saved.getJSONObject(i).optInt("id", AppWidgetManager.INVALID_APPWIDGET_ID) == cardId) {
+                    return true;
+                }
+            }
+        } catch (JSONException ignored) {
+        }
+        return false;
+    }
+
     PhoneLockCheck checkGalaxyPhoneLock(long now) {
         return checkGalaxyPhoneLock(now, false);
     }

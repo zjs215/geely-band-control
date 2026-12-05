@@ -25,6 +25,7 @@ final class LynkKeyAutomation {
     private static final String CONFIRMED_ADDRESSES = "lynkKeyConfirmedAddresses";
     private static final String REVIEWED_NAME = "lynkReviewedPeerName";
     private static final String REVIEWED_HISTORY = "lynkOwnerReviewedAddressesV2";
+    private static final String MONITORING = "lynkKeyMonitoringEnabled";
     static final String RUN_ID = "lynkKeyRunId";
 
     record Run(long id, String address, boolean unlock, boolean lock) {
@@ -44,7 +45,7 @@ final class LynkKeyAutomation {
         static CardState compare(ReviewedWidget top, int savedId, String savedSignature) {
             if (top.id() != savedId) return NEEDS_REVIEW;
             if (top.signature().isEmpty()) return LOADING;
-            return top.signature().equals(savedSignature) ? READY : NEEDS_REVIEW;
+            return GalaxyWidgets.sameAppVersionAndCarImage(savedSignature, top.signature()) ? READY : NEEDS_REVIEW;
         }
     }
 
@@ -221,18 +222,28 @@ final class LynkKeyAutomation {
     }
 
     CardState cardState() {
-        if (app.brand != BrandConfig.LYNKCO || !app.isArmed()) return CardState.UNAUTHORIZED;
+        if (app.brand != BrandConfig.LYNKCO || app.widgets == null) return CardState.UNAUTHORIZED;
         var card = app.widgets.primary();
-        if (card == null) return CardState.UNAUTHORIZED;
+        if (card == null) {
+            int savedId = prefs.getInt(WIDGET_ID, -1);
+            return app.hasDeferredControlAuthorization() && savedId >= 0 && app.widgets.hasPersistedCard(savedId)
+                    ? CardState.LOADING : CardState.UNAUTHORIZED;
+        }
+        if (!app.isArmed()) return CardState.UNAUTHORIZED;
         var top = new ReviewedWidget(card.id, app.widgets.keyCardSignature(app.widgets.providerIdentity()));
         return CardState.compare(top, prefs.getInt(WIDGET_ID, -1), prefs.getString(WIDGET_SIGNATURE, ""));
     }
 
     boolean matchesWidget() { return cardState() == CardState.READY; }
 
+    void clearMonitoringIntent() {
+        prefs.edit().remove(MONITORING).apply();
+    }
+
     void revokeWidget() {
         link.clear();
-        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).putBoolean(WAKE, false).remove(POCKET_UNLOCK).apply();
+        prefs.edit().remove(WIDGET_ID).remove(WIDGET_SIGNATURE).remove(MONITORING)
+                .putBoolean(WAKE, false).remove(POCKET_UNLOCK).apply();
         unlockProfiles().clearPocketUnlock();
         stop("顶部小组件或授权已变化，请重新核对本车");
     }
@@ -269,7 +280,7 @@ final class LynkKeyAutomation {
         prefs.edit().putBoolean(preference, enabled).apply();
         if (run == null) app.changed();
         else if (!unlock() && !lock()) stop();
-        else beginRun();
+        else beginRun(true);
     }
 
     String start() {
@@ -282,10 +293,41 @@ final class LynkKeyAutomation {
             return "请授予附近设备权限后启动监测";
         }
         if (run != null) return "";
-        return beginRun();
+        return beginRun(true);
     }
 
-    private String beginRun() {
+    boolean wantsMonitoring() {
+        if (!supported() || !addressReviewed() || (!unlock() && !lock())
+                || !prefs.getBoolean(MONITORING, false)
+                || GalaxyKeyScan.missingPermissions(app).length != 0) {
+            return false;
+        }
+        CardState card = cardState();
+        return card == CardState.READY || card == CardState.LOADING;
+    }
+
+    boolean resumeMonitoring() {
+        if (run != null || !wantsMonitoring()) return false;
+        return beginRun(false).isEmpty();
+    }
+
+    Run restoreStickyRun() {
+        if (run != null) return run;
+        if (!wantsMonitoring()) return null;
+        link.clear();
+        scanState = GalaxyProximity.ScanState.STARTING;
+        signal = null;
+        connectedTransitions = List.of();
+        broadcastTransitions = List.of();
+        Run selected = new Run(++nextId, address(), unlock(), lock());
+        run = selected;
+        status = "正在恢复息屏监测";
+        app.updateWidgetListening();
+        app.changed();
+        return selected;
+    }
+
+    private String beginRun(boolean clearIntentOnError) {
         boolean replacing = run != null;
         link.clear();
         scanState = GalaxyProximity.ScanState.STARTING;
@@ -294,20 +336,25 @@ final class LynkKeyAutomation {
         broadcastTransitions = List.of();
         Run selected = new Run(++nextId, address(), unlock(), lock());
         run = selected;
-        status = "正在启动息屏监测";
+        prefs.edit().putBoolean(MONITORING, true).apply();
+        status = clearIntentOnError ? "正在启动息屏监测" : "正在自动恢复监测";
         try {
             app.startForegroundService(new Intent(app, LynkKeyService.class).putExtra(RUN_ID, selected.id()));
             app.updateWidgetListening();
             app.changed();
             return "";
         } catch (IllegalStateException | SecurityException unavailable) {
-            finished(selected, "系统未能启动领克钥匙监测");
+            if (clearIntentOnError) clearMonitoringIntent();
+            finished(selected, clearIntentOnError ? "系统未能启动领克钥匙监测" : "等待系统允许恢复领克监测");
             if (replacing) app.stopService(new Intent(app, LynkKeyService.class));
             return status;
         }
     }
 
-    void stop() { stop("监测已暂停"); }
+    void stop() {
+        clearMonitoringIntent();
+        stop("监测已暂停");
+    }
 
     private void stop(String reason) {
         if (run == null) return;

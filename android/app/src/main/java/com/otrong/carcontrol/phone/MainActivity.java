@@ -329,6 +329,7 @@ public final class MainActivity extends Activity {
             showOppoConfirmation(entry.getData() == null ? null : entry.getData().getSchemeSpecificPart());
         }
         if (app.wearServiceEnabled() && !app.hasService() && canConnectBluetooth()) startBandService();
+        app.tryResumeKeyMonitoring();
         continueGalaxyPermissionAction();
         resumeGalaxyKeyBinding();
         resumeLynkKeyBinding();
