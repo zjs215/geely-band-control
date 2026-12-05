@@ -185,8 +185,11 @@ final class GalaxyProximity {
             nextReturnNoticeCheck = now + KeyAddressObservation.RECHECK_MS;
             officialPeer = MiHomeNotificationListener.identifiesCurrentKeyPeer(BrandConfig.GALAXY, selected.address());
         }
-        if (officialPeer) rememberReturnPeer(selected.address());
-        return officialPeer;
+        boolean rotatedSameVehicle = addresses.contains(selected.address())
+                && GalaxyKeyPeer.Names.GALAXY.isFullName(savedDeviceName())
+                && hasUniqueConnectedVehicle(selected);
+        if (officialPeer || rotatedSameVehicle) rememberReturnPeer(selected.address());
+        return officialPeer || rotatedSameVehicle;
     }
 
     private void rememberReturnPeer(String address) {
@@ -284,7 +287,10 @@ final class GalaxyProximity {
         nextReturnNoticeCheck = 0L;
         signal = null;
         addresses = new GalaxyKeyAddresses(peer.address(), addresses.encode());
-        if (independentlyReviewed) reviewedReturnPeers = new GalaxyKeyAddresses(peer.address(), reviewedReturnPeers.encode());
+        boolean sameVehicleVerified = independentlyReviewed
+                || peer.matchesFullVehicleName(savedDeviceName()) && !conflictsWithBoundName(peer.name())
+                && matchesCardSignature(binding);
+        if (sameVehicleVerified) reviewedReturnPeers = new GalaxyKeyAddresses(peer.address(), reviewedReturnPeers.encode());
         binding = new Binding(binding.cardId(), binding.cardSignature(), peer.address());
         SharedPreferences.Editor edit = prefs.edit().putString(DEVICE, peer.address())
                 .putString(CONFIRMED_ADDRESSES, addresses.encode()).putString(REVIEWED_RETURN_PEERS, reviewedReturnPeers.encode());

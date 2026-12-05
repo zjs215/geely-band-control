@@ -30,6 +30,7 @@ final class ActionRouter {
     private static final String UNMAPPED = "请在手机核对银河小组件配置";
     private static final String DISPATCHED = "已发送命令";
     private static final long CONTROL_WAIT_MS = 5_000;
+    private static final long LYNK_PROXIMITY_WAIT_MS = 9_000;
 
     enum ControlPause {
         NONE("", ""),
@@ -52,10 +53,11 @@ final class ActionRouter {
 
     private record AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                                     BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle,
-                                    ControlDirection proximityDirection, BooleanSupplier confirmationSource) {
+                                    ControlDirection proximityDirection, BooleanSupplier confirmationSource,
+                                    boolean allowStaleLock, boolean allowDisconnectLock) {
         AuthorizedTarget(LegacyEntry entry, WearTransport.Session session, CarAction action,
                          BrandAdapter.Target target, LynkConfirmation expected, String voiceTitle) {
-            this(entry, session, action, target, expected, voiceTitle, null, null);
+            this(entry, session, action, target, expected, voiceTitle, null, null, false, false);
         }
     }
     private record VoiceObservation(String title, long previousReadingAt) {}
@@ -447,6 +449,20 @@ final class ActionRouter {
     DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
                                        boolean requireConfirmedLock, long minimumLockObservedAt, BooleanSupplier stillEligible,
                                        BooleanSupplier canConfirm) {
+        return executeLynkAutoLock(run, direction, requireConfirmedLock, minimumLockObservedAt,
+                stillEligible, canConfirm, false);
+    }
+
+    DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
+                                       boolean requireConfirmedLock, long minimumLockObservedAt, BooleanSupplier stillEligible,
+                                       BooleanSupplier canConfirm, boolean allowStaleForLock) {
+        return executeLynkAutoLock(run, direction, requireConfirmedLock, minimumLockObservedAt,
+                stillEligible, canConfirm, allowStaleForLock, false);
+    }
+
+    DispatchResult executeLynkAutoLock(LynkKeyAutomation.Run run, ControlDirection direction,
+                                       boolean requireConfirmedLock, long minimumLockObservedAt, BooleanSupplier stillEligible,
+                                       BooleanSupplier canConfirm, boolean allowStaleForLock, boolean allowDisconnectGrace) {
         if (!app.lynkKey.current(run) || !run.enabled(direction) || !stillEligible.getAsBoolean()) {
             return new DispatchResult("blocked", "自动动作或本车距离证据已失效");
         }
@@ -457,15 +473,18 @@ final class ActionRouter {
         if (!app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) {
             return new DispatchResult("blocked", "顶部小组件或授权已变化，请重新核对本车");
         }
-        var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+        boolean allowStaleLock = allowStaleForLock && direction == ControlDirection.LOCK && !requireConfirmedLock;
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), allowStaleLock);
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
-        if (minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
+        if (!allowStaleLock && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
         if (last != null && check.target() != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
-            return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
+            if (!allowStaleLock || System.currentTimeMillis() - last.dispatchedWall() < 45_000L) {
+                return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
+            }
         }
         if (check.locked() != null && check.locked() == (direction == ControlDirection.LOCK)) {
             return new DispatchResult("satisfied", check.locked() ? "顶部卡片已显示闭锁" : "顶部卡片已显示解锁");
@@ -477,7 +496,8 @@ final class ActionRouter {
             return new DispatchResult("blocked", check.reason().isEmpty() ? "车锁方向或本车距离证据已变化" : check.reason());
         }
         var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
-                check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm));
+                check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm,
+                allowStaleLock, allowDisconnectGrace && direction == ControlDirection.LOCK));
         if ("dispatched".equals(result.state())) nextLynkKeyActionAt = SystemClock.elapsedRealtime() + 2_000L;
         return result;
     }
@@ -490,6 +510,11 @@ final class ActionRouter {
 
     ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
                                                boolean preferNotification) {
+        return checkGalaxyProximityLock(selected, direction, preferNotification, false);
+    }
+
+    ProximityLockCheck checkGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
+                                               boolean preferNotification, boolean allowStaleForLock) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !proximity.running() || !proximity.enabled(direction)
                 || !proximity.matchesAuthorizedCard(selected)) {
@@ -506,7 +531,8 @@ final class ActionRouter {
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck(null, notice, "", false);
         }
-        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(now);
+        GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(
+                now, allowStaleForLock && direction == ControlDirection.LOCK);
         if (evidence.target() != null && !proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck("车辆图或官方 App 版本已变化，请重新核对绑定");
         }
@@ -515,11 +541,17 @@ final class ActionRouter {
 
     DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
                                               boolean preferNotification, BooleanSupplier stillConnected, BooleanSupplier stillInRange) {
+        return executeGalaxyProximityLock(selected, direction, preferNotification, stillConnected, stillInRange, false);
+    }
+
+    DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
+                                              boolean preferNotification, BooleanSupplier stillConnected, BooleanSupplier stillInRange,
+                                              boolean allowStaleForLock) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity == null || !stillConnected.getAsBoolean()) {
             return new DispatchResult("blocked", "系统未能复核已绑定车机的蓝牙连接");
         }
-        ProximityLockCheck check = checkGalaxyProximityLock(selected, direction, preferNotification);
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, direction, preferNotification, allowStaleForLock);
         if (!check.ready()) return new DispatchResult("blocked", check.reason());
         BrandAdapter.Target target = check.widget();
         if (target != null && target.direction() != direction) {
@@ -541,11 +573,17 @@ final class ActionRouter {
 
     DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected, boolean preferNotification,
                                               BooleanSupplier stillInRange) {
+        return retryGalaxyProximityLock(selected, preferNotification, stillInRange, false);
+    }
+
+    DispatchResult retryGalaxyProximityLock(GalaxyProximity.Binding selected, boolean preferNotification,
+                                              BooleanSupplier stillInRange, boolean allowStaleForLock) {
         GalaxyProximity proximity = app.loadedCarKey();
         if (proximity != null && proximity.cardSignatureState(selected) == GalaxyProximity.SignatureState.LOADING) {
             return new DispatchResult("waiting", "官方卡片加载中，等待恢复车况");
         }
-        ProximityLockCheck check = checkGalaxyProximityLock(selected, ControlDirection.LOCK, preferNotification);
+        ProximityLockCheck check = checkGalaxyProximityLock(selected, ControlDirection.LOCK,
+                preferNotification, allowStaleForLock);
         if (check.needsRefresh()) return new DispatchResult("waiting", check.reason());
         if (!check.ready()) return new DispatchResult("blocked", check.reason());
         BrandAdapter.Target target = check.widget();
@@ -682,8 +720,14 @@ final class ActionRouter {
     private boolean canDispatchLynkWidget(AuthorizedTarget authorized) {
         var run = app.lynkKey.run();
         if (!app.lynkKey.current(run) || !run.enabled(authorized.proximityDirection())
-                || !app.lynkKey.connectedForControl(run) || !(app.widgets instanceof LynkWidgets widgets)) return false;
-        var check = widgets.checkAutomaticLock(System.currentTimeMillis());
+                || !(app.widgets instanceof LynkWidgets widgets)) return false;
+        boolean connected = app.lynkKey.connectedForControl(run)
+                || authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
+                        && app.lynkKey.readyForDisconnectLock(run);
+        if (!connected) return false;
+        boolean allowStaleLock = authorized.allowStaleLock()
+                && authorized.proximityDirection() == ControlDirection.LOCK;
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), allowStaleLock);
         return check.direction() == authorized.proximityDirection() && check.action() == authorized.action()
                 && authorized.target().equals(check.target());
     }
@@ -692,7 +736,11 @@ final class ActionRouter {
         if (dispatch.entry() == LegacyEntry.LYNK_PROXIMITY) lastLynkAutoDispatch = dispatch;
         PendingControl pending = new PendingControl(dispatch, function, exclusive, clicked);
         inFlight.add(function, pending, exclusive);
-        main.postDelayed(pending.timeout, CONTROL_WAIT_MS);
+        main.postDelayed(pending.timeout, controlWaitMs(dispatch));
+    }
+
+    private static long controlWaitMs(Dispatch dispatch) {
+        return dispatch.entry() == LegacyEntry.LYNK_PROXIMITY ? LYNK_PROXIMITY_WAIT_MS : CONTROL_WAIT_MS;
     }
 
     private LynkConfirmation lynkConfirmation(BrandAdapter.Target target) {
@@ -748,7 +796,7 @@ final class ActionRouter {
                     if (finished.entry() == LegacyEntry.LYNK_PROXIMITY) {
                         pending.confirmationSubmitted = true;
                         inFlight.add(pending.function, pending, pending.exclusive);
-                        main.postDelayed(pending.timeout, CONTROL_WAIT_MS);
+                        main.postDelayed(pending.timeout, LYNK_PROXIMITY_WAIT_MS);
                     }
                     updateConfirmationNotice();
                     String note = "已提交领克官方确认，等待车况回传";

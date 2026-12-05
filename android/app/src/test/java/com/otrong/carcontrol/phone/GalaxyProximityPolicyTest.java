@@ -147,6 +147,43 @@ public final class GalaxyProximityPolicyTest {
         assertEquals(ControlDirection.UNLOCK, policy.pending(36_000).direction());
     }
 
+    @Test public void resilientTuningAppliesHysteresisAndGapRetentionForLock() {
+        GalaxyProximityPolicy policy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        samples(policy, -70, 0, 500, 1_000, 2_000);
+        assertEquals(GalaxyProximityPolicy.Band.NEAR, policy.signalBand());
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, policy.visit());
+        // Within 4 dB exit hysteresis keeps NEAR stable despite brief multipath fade.
+        samples(policy, -78, 2_500, 3_000, 3_500);
+        assertEquals(GalaxyProximityPolicy.Band.NEAR, policy.signalBand());
+        // A 7s radio gap (> 5s sampleAgeMs, <= 20s gapRetainMs) preserves Visit.NEAR and lastNearAt for departure lock.
+        samples(policy, -88, 10_500, 11_000, 11_500, 13_500);
+        assertEquals(GalaxyProximityPolicy.Visit.LEFT, policy.visit());
+        assertEquals(ControlDirection.LOCK, policy.pending(13_500).direction());
+    }
+
+    @Test public void resilientAwayVisitSurvivesScanGapAndAwaitingLockHandlesBounce() {
+        GalaxyProximityPolicy unlockPolicy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        for (long at = 0; at <= 5_000; at += 1_000) unlockPolicy.receive(-90, at, at);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, unlockPolicy.visit());
+        // 7s scan gap preserves Visit.AWAY so walking up still unlocks.
+        samples(unlockPolicy, -70, 12_000, 12_500, 13_000, 14_000);
+        assertEquals(ControlDirection.UNLOCK, unlockPolicy.pending(14_000).direction());
+        assertNull(unlockPolicy.pending(36_000));
+        assertEquals(GalaxyProximityPolicy.Visit.WAITING, unlockPolicy.visit());
+
+        GalaxyProximityPolicy lockPolicy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_RESILIENT);
+        samples(lockPolicy, -70, 0, 500, 1_000, 2_000);
+        samples(lockPolicy, -90, 5_500, 6_000, 6_500, 7_500, 8_500);
+        var lockProposal = lockPolicy.pending(8_500);
+        assertEquals(ControlDirection.LOCK, lockProposal.direction());
+        lockPolicy.waitForLock(lockProposal);
+        samples(lockPolicy, -80, 9_500, 10_000, 10_500);
+        assertTrue(lockPolicy.recheckingRange(lockProposal));
+        assertNull(lockPolicy.pending(10_500));
+        samples(lockPolicy, -90, 11_500, 12_500, 13_500, 15_000);
+        assertEquals(lockProposal, lockPolicy.pending(26_000));
+    }
+
     private static void samples(GalaxyProximityPolicy policy, int rssi, long... times) {
         for (long at : times) policy.receive(rssi, at, at);
     }

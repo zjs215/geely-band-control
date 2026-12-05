@@ -15,8 +15,13 @@ final class LynkKeyBroadcast {
     private final GalaxyKeyScanHealthPolicy.StartBudget budget;
     private final LynkKeyAutomation key;
     private final LynkKeyAutomation.Run run;
+    private final Runnable onUpgradeToFast;
     private long retryAt;
     private long lastSeen = -1;
+    private long scanStartedAt = -1;
+    private long lastCallbackAt = -1;
+    private long lastRestartAt = -1;
+    private int consecutiveStaleRestarts;
     private boolean fast;
     private String reconnectName = "";
     private String scanAddress = "";
@@ -25,15 +30,23 @@ final class LynkKeyBroadcast {
 
     LynkKeyBroadcast(Context context, BleCarTransport transport, GalaxyKeyScanHealthPolicy.StartBudget budget,
                      LynkKeyAutomation key, LynkKeyAutomation.Run run) {
+        this(context, transport, budget, key, run, null);
+    }
+
+    LynkKeyBroadcast(Context context, BleCarTransport transport, GalaxyKeyScanHealthPolicy.StartBudget budget,
+                     LynkKeyAutomation key, LynkKeyAutomation.Run run, Runnable onUpgradeToFast) {
         this.context = context;
         this.transport = transport;
         this.budget = budget;
         this.key = key;
         this.run = run;
+        this.onUpgradeToFast = onUpgradeToFast;
     }
 
     GalaxyProximity.ScanState state() { return state; }
     String error() { return error; }
+
+    void resetStaleRestarts() { consecutiveStaleRestarts = 0; }
 
     @SuppressLint("MissingPermission")
     void update(long now, boolean preparingWindow, boolean discoverByName, Consumer<CarTransport.Sample> samples,
@@ -56,6 +69,8 @@ final class LynkKeyBroadcast {
                     fast ? ScanSettings.SCAN_MODE_LOW_LATENCY : ScanSettings.SCAN_MODE_BALANCED,
                     (ad, sample) -> {
                         if (!key.current(run)) return;
+                        lastCallbackAt = SystemClock.elapsedRealtime();
+                        consecutiveStaleRestarts = 0;
                         String advertised = BleCarTransport.advertisedName(ad);
                         String name = advertised;
                         if (reviewedAddress.equals(sample.address()) && (name == null || name.isEmpty())) {
@@ -72,6 +87,7 @@ final class LynkKeyBroadcast {
                             reconnectSamples.accept(sample);
                         }
                     }, code -> failed(SystemClock.elapsedRealtime(), code));
+            scanStartedAt = now;
             error = "";
             state = fast ? GalaxyProximity.ScanState.FAST : GalaxyProximity.ScanState.BALANCED;
         } catch (IllegalStateException | SecurityException | IllegalArgumentException unavailable) {
@@ -79,10 +95,25 @@ final class LynkKeyBroadcast {
         }
     }
 
-    void accepted(long at) { lastSeen = at; }
+    void checkHealth(long now, boolean connectedRssiActive, boolean interactive, boolean forceInteractive) {
+        var action = GalaxyKeyScanHealthPolicy.evaluate(transport.scanning(), connectedRssiActive,
+                interactive, forceInteractive, now, scanStartedAt, lastCallbackAt, lastRestartAt,
+                consecutiveStaleRestarts);
+        if (action == GalaxyKeyScanHealthPolicy.Action.NONE) return;
+        lastRestartAt = now;
+        consecutiveStaleRestarts++;
+        transport.stopScanning();
+        state = GalaxyProximity.ScanState.RECOVERING;
+    }
+
+    void accepted(long at) {
+        lastSeen = at;
+        if (!fast && onUpgradeToFast != null) onUpgradeToFast.run();
+    }
 
     private void failed(long now, int code) {
         retryAt = now + GalaxyKeyScanHealthPolicy.retryDelayMs(code);
+        if (GalaxyKeyScanHealthPolicy.requiresHardReset(code)) transport.stopScanning();
         error = code == 0 ? "扫描暂不可用，等待蓝牙恢复" : "扫描失败（系统错误 " + code + "），等待重试";
         state = GalaxyProximity.ScanState.RECOVERING;
     }

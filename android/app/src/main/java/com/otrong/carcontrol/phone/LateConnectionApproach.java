@@ -17,7 +17,11 @@ final class LateConnectionApproach {
         interruptConnection();
         if (plan != null) {
             if (!matches(sample, choice)) end("解锁方案或本车地址已变化");
-            else if (at - farAt > tuning.requestAgeMs()) end("连接前的远场记录已过期");
+            else if (tuning.gapRetainMs() > 0 && at - lastBroadcastAt > tuning.gapRetainMs()) {
+                end("连接前的测距广播中断");
+            } else if (at - farAt > preConnectionLimitMs(tuning)) {
+                end("连接前的远场记录已过期");
+            }
         }
         if (choice == null) return;
         if (confirmedFar) {
@@ -40,9 +44,10 @@ final class LateConnectionApproach {
         long now = sample.nowElapsedMs();
         if (lastConnectionAt < 0) {
             if (at <= lastBroadcastAt) return false;
-            if (now - farAt > tuning.requestAgeMs()) return end("连接前的远场记录已过期");
-            // Keep the original deadline, but let a verified handoff near its boundary finish a fresh ranging window.
-            confirmUntil = Math.max(farAt + tuning.requestAgeMs(), now + tuning.sampleAgeMs());
+            if (now - farAt > preConnectionLimitMs(tuning)) return end("连接前的远场记录已过期");
+            confirmUntil = tuning.gapRetainMs() > 0
+                    ? now + Math.max(tuning.requestAgeMs(), tuning.sampleAgeMs())
+                    : Math.max(farAt + tuning.requestAgeMs(), now + tuning.sampleAgeMs());
         } else {
             if (at <= lastConnectionAt) return false;
             if (at - lastConnectionAt > tuning.sampleAgeMs()) return end("连接态测距中断");
@@ -55,7 +60,18 @@ final class LateConnectionApproach {
     }
 
     void selectPlan(GalaxyUnlockProfiles.Choice choice) {
-        if (plan != null && !plan.equals(choice)) end("解锁方案已变化");
+        selectPlan(choice, false);
+    }
+
+    void selectPlan(GalaxyUnlockProfiles.Choice choice, boolean allowFallbackMigration) {
+        if (plan != null && !plan.equals(choice)) {
+            if (allowFallbackMigration && choice != null && plan.fallback() && !choice.fallback()) plan = choice;
+            else end("解锁方案已变化");
+        }
+    }
+
+    private static long preConnectionLimitMs(GalaxyProximityPolicy.Tuning tuning) {
+        return tuning.gapRetainMs() > 0 ? Math.max(tuning.requestAgeMs() * 2L, 30_000L) : tuning.requestAgeMs();
     }
 
     void interruptConnection() {

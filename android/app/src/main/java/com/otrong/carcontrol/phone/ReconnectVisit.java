@@ -25,8 +25,21 @@ final class ReconnectVisit {
     }
 
     void selectPlan(GalaxyUnlockProfiles.Choice choice) {
+        selectPlan(choice, false);
+    }
+
+    void selectPlan(GalaxyUnlockProfiles.Choice choice, boolean allowFallbackMigration) {
         var departure = offline != null ? offline : far;
-        if (departure != null && !departure.plan().equals(choice)) clear();
+        if (departure != null && !departure.plan().equals(choice)) {
+            if (allowFallbackMigration && choice != null && departure.plan().fallback() && !choice.fallback()) {
+                var migrated = new Departure(departure.address(), choice, departure.selectionRevision(),
+                        departure.rotated());
+                if (offline != null) offline = migrated;
+                else far = migrated;
+            } else {
+                clear();
+            }
+        }
     }
 
     void reachedNear() { far = null; }
