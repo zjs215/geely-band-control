@@ -163,7 +163,8 @@ public final class LynkKeyService extends Service {
             return false;
         }
         engine = new CarProximityEngine(TUNING);
-        pocket = new PocketDetector(this, main, this::scheduleNow);
+        pocket = new PocketDetector(this, main, charging::charging, this::scheduleNow,
+                () -> app.note("口袋补偿传感器降级", "1.5 秒内未收到接近传感器数据，继续普通测距", false));
         broadcastDistance = new CarProximityEngine(TUNING);
         long now = SystemClock.elapsedRealtime();
         engine.syncSettings(run.id(), now);

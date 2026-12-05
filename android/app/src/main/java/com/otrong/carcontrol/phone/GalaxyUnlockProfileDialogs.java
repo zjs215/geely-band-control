@@ -129,6 +129,11 @@ final class GalaxyUnlockProfileDialogs {
         wake.setOnCheckedChangeListener((view, enabled) -> setOfficialWakeEnabled.accept(enabled));
         Switch charging = addActionToggle(keyWake, "充电时暂停自动解闭锁", app.pauseKeyWhileCharging());
         charging.setOnCheckedChangeListener((view, enabled) -> app.setPauseKeyWhileCharging(enabled));
+        if (galaxy) {
+            Switch quickRelock = addActionToggle(keyWake, "短离车快速回解", app.quickRelockEnabled());
+            quickRelock.setOnCheckedChangeListener((view, enabled) -> app.setQuickRelockEnabled(enabled));
+            add(keyWake, summary("确认车辆已上锁，短暂拉远再靠近时生效。"), 3);
+        }
         add(content, keyWake, 8);
 
         scroll.post(() -> scroll.scrollTo(0, listScrollY));
@@ -494,7 +499,7 @@ final class GalaxyUnlockProfileDialogs {
         Switch pocket = addActionToggle(unlockDistance, "口袋补偿", settings.pocketUnlock());
         if (!PocketDetector.supported(activity)) {
             pocket.setEnabled(false);
-            add(unlockDistance, label("此设备无接近传感器"), 2);
+            add(unlockDistance, label("口袋补偿需要手机支持接近和运动传感器"), 2);
         }
         add(content, unlockDistance, 0);
         Switch lock = addActionToggle(content, "离开上锁", settings.lock());

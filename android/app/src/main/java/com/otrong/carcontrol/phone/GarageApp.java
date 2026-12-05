@@ -241,6 +241,13 @@ public final class GarageApp extends Application {
         lynkKey.recheckMonitoring();
     }
 
+    boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
+
+    void setQuickRelockEnabled(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.quickRelock", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+    }
+
     void setHideFromRecents(boolean hide) {
         prefs.edit().putBoolean(HIDE_FROM_RECENTS_KEY, hide).apply();
     }
