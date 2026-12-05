@@ -608,7 +608,10 @@ public final class GalaxyProximityService extends Service {
     private void recordReconnectAdvertisement(ScanResult result, String address, long at, long now) {
         if (!KeyReconnectDiscovery.matchesName(scanReconnectName, BleCarTransport.advertisedName(result))
                 || keyAcl.recentlyConnected(now) || signatureState() != GalaxyProximity.SignatureState.MATCHED
-                || !canWakeOfficialKey(LocalDateTime.now())) return;
+                || (!canWakeOfficialKey(LocalDateTime.now())
+                        && !GalaxyKeyPeer.Names.GALAXY.isFullName(proximity.savedDeviceName()))) {
+            return;
+        }
         String previousCandidate = reconnectDiscovery.candidate(now);
         if (reconnectDiscovery.observe(address, result.getRssi(), at, now) && !address.equals(previousCandidate)) {
             nextWaitingLinkCheckAt = 0;
@@ -966,7 +969,7 @@ public final class GalaxyProximityService extends Service {
             lastVehicleScanResult = null;
         }
         if ((!sampleFresh(lastEvaluatedAt) || keyAcl.disconnected()) && lastEvaluatedAt >= nextWaitingLinkCheckAt) {
-            checkConnectedKey(unlock, nameRecoveryAllowed || fullNameDiscovery);
+            checkConnectedKey(unlock, nameRecoveryAllowed, nameRecoveryAllowed || fullNameDiscovery);
         }
         boolean awayIdle = GalaxyKeyPowerSavePolicy.isAwayIdle(
                 screenOn, connectedRssi.connected(), engine.observed() != null || pendingDisconnectLock != null,
@@ -1086,6 +1089,9 @@ public final class GalaxyProximityService extends Service {
                     lastEvaluatedAt);
             long delay = pendingDisconnectLock != null ? Math.min(TICK_MS, 500L)
                     : GalaxyKeyPowerSavePolicy.tickIntervalMs(activeRanging, awayIdle);
+            if (!sampleFresh(lastEvaluatedAt) && nextWaitingLinkCheckAt > lastEvaluatedAt) {
+                delay = Math.min(delay, Math.max(1L, nextWaitingLinkCheckAt - lastEvaluatedAt));
+            }
             if (scanNeedsStart(desiredFast, reconnectName)) {
                 scanNow = SystemClock.elapsedRealtime();
                 delay = Math.min(delay, Math.max(1L, nextScanStartAt(scanNow) - scanNow));
@@ -1094,9 +1100,10 @@ public final class GalaxyProximityService extends Service {
         }
     }
 
-    private void checkConnectedKey(boolean unlock, boolean nameRecoveryAllowed) {
+    private void checkConnectedKey(boolean unlock, boolean bondProbeAllowed, boolean nameDiscoveryAllowed) {
+        String discoveredNamed = nameDiscoveryAllowed ? reconnectDiscovery.candidate(lastEvaluatedAt) : "";
         GalaxyProximity.AddressCheck check = proximity.checkConnectedAddress(selected, lastEvaluatedAt,
-                hasNotificationRoute(LocalDateTime.now()));
+                hasNotificationRoute(LocalDateTime.now()), discoveredNamed);
         if (selected != proximity.binding()) {
             selectRangingTarget(proximity.binding(), unlock);
             syncSettings();
@@ -1113,14 +1120,15 @@ public final class GalaxyProximityService extends Service {
         }
         String candidate = check.candidateForBondCheck();
         bondFromAdvertisement = false;
-        if (nameRecoveryAllowed && check.boundLink() == GattState.ABSENT) {
+        if ((bondProbeAllowed || nameDiscoveryAllowed) && check.boundLink() == GattState.ABSENT) {
             String named = reconnectDiscovery.candidate(lastEvaluatedAt);
-            if (!named.isEmpty() && (candidate.isEmpty() || candidate.equals(named))
+            if (!named.isEmpty() && bondProbeAllowed
+                    && (candidate.isEmpty() || candidate.equals(named))
                     && proximity.hasSystemBond(selected.address())) {
                 candidate = named;
                 bondFromAdvertisement = true;
                 waitingLink = "发现同名广播，正在核对原配对连接";
-            } else if (!named.isEmpty() && candidate.isEmpty()) {
+            } else if (!named.isEmpty() && candidate.isEmpty() && check.waitingForOfficial()) {
                 waitingLink = "发现同名广播，等待官方钥匙连接";
             }
         }

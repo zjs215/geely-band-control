@@ -29,6 +29,10 @@ final class GalaxyKeyAddresses {
         if (ADDRESS.matcher(normalized).matches() && !addresses.contains(normalized)) addresses.add(normalized);
     }
 
+    static boolean isValidAddress(String address) {
+        return address != null && ADDRESS.matcher(address.toUpperCase(Locale.ROOT)).matches();
+    }
+
     boolean contains(String address) { return confirmed.contains(address); }
 
     static GalaxyKeyAddresses reviewedForReturn(String active, GalaxyKeyAddresses legacy, String saved) {

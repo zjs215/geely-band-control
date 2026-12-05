@@ -217,35 +217,55 @@ final class GalaxyProximity {
         return "已更新同车地址，继续使用原有自动动作和方案";
     }
 
-    record AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck, boolean checkingName) {
+    record AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck,
+                        boolean checkingName, boolean waitingForOfficial) {
         AddressCheck(String detail) { this(detail, GalaxyKeyAcl.GattState.UNKNOWN); }
-        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink) { this(detail, boundLink, "", false); }
+        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink) { this(detail, boundLink, "", false, false); }
+        AddressCheck(String detail, GalaxyKeyAcl.GattState boundLink, String candidateForBondCheck, boolean checkingName) {
+            this(detail, boundLink, candidateForBondCheck, checkingName, false);
+        }
     }
 
     void clearAddressObservation() { nameObservation = null; }
 
-    /** A foreground review or an eligible monitoring tick can check actual system connections. */
     AddressCheck checkConnectedAddress(Binding selected, long now, boolean preferNotification) {
+        return checkConnectedAddress(selected, now, preferNotification, "");
+    }
+
+    /** A foreground review or an eligible monitoring tick can check actual system connections. */
+    AddressCheck checkConnectedAddress(Binding selected, long now, boolean preferNotification,
+                                       String advertisedNamedAddress) {
         KeyAddressObservation previousName = nameObservation;
         clearAddressObservation();
         if (!matchesAuthorizedCard(selected)) return new AddressCheck("车辆授权已变化，请重新核对绑定");
         CarKeyConnections snapshot = connections.get();
-        if (snapshot.state() == CarKeyConnections.State.NO_GATT_CONNECTION) {
-            return new AddressCheck("等待绑定车机重新连接", GalaxyKeyAcl.GattState.ABSENT);
+        if (snapshot.state() != CarKeyConnections.State.READY
+                && snapshot.state() != CarKeyConnections.State.NO_GATT_CONNECTION) {
+            return new AddressCheck(snapshot.state().detail);
         }
-        if (snapshot.state() != CarKeyConnections.State.READY) return new AddressCheck(snapshot.state().detail);
         CarKeyConnections.Candidate live = snapshot.candidate(GalaxyKeyPeer.Names.GALAXY);
-        if (live.state() == CarKeyConnections.State.MULTIPLE_VEHICLES) return new AddressCheck("检测到多个车机连接，等待唯一的本车连接");
+        if (live.state() == CarKeyConnections.State.MULTIPLE_VEHICLES) {
+            return new AddressCheck("检测到多个车机连接，等待唯一的本车连接");
+        }
         GalaxyKeyPeer peer = live.peer();
-        if (snapshot.includes(selected.address())) {
-            if (peer != null && (!selected.address().equals(peer.address()) || conflictsWithBoundName(peer.name()))) {
+        boolean selectedInSnapshot = snapshot.includes(selected.address());
+        if (selectedInSnapshot || peer == null && hasConnectedKey(selected.address())) {
+            if (peer != null && (!selected.address().equalsIgnoreCase(peer.address()) || conflictsWithBoundName(peer.name()))) {
                 return new AddressCheck("连接信息与档案不符，请核对车辆");
             }
             return new AddressCheck("绑定地址在线", GalaxyKeyAcl.GattState.PRESENT);
         }
-        if (peer == null) return new AddressCheck("等待绑定车机连接", GalaxyKeyAcl.GattState.ABSENT);
-        if (conflictsWithBoundName(peer.name())) return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
-        boolean officialConfirmsAddress = preferNotification && app.voiceListenerConnected()
+        peer = resolveConnectedAdvertisedPeer(snapshot, peer, selected.address(), savedDeviceName(),
+                advertisedNamedAddress, this::hasConnectedKey);
+        if (peer == null) {
+            String waitDetail = snapshot.state() == CarKeyConnections.State.NO_GATT_CONNECTION
+                    ? "等待绑定车机重新连接" : "等待绑定车机连接";
+            return new AddressCheck(waitDetail, GalaxyKeyAcl.GattState.ABSENT, "", false, true);
+        }
+        if (conflictsWithBoundName(peer.name())) {
+            return new AddressCheck("检测到不同车机，等待已绑定车辆", GalaxyKeyAcl.GattState.ABSENT);
+        }
+        boolean officialConfirmsAddress = app.voiceListenerConnected()
                 && app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis());
         boolean knownAddress = addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress);
         boolean sameName = peer.matchesFullVehicleName(savedDeviceName());
@@ -260,8 +280,29 @@ final class GalaxyProximity {
         if (!knownAddress && !hasStableNamedConnection(previousName, peer.address(), now)) {
             return new AddressCheck("正在复核同名车机的连接", GalaxyKeyAcl.GattState.ABSENT, "", true);
         }
-        activateAddress(peer, app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis()));
+        activateAddress(peer, officialConfirmsAddress);
         return new AddressCheck(knownAddress ? "已切换到核实的同车地址" : "已按同名车机更新地址", GalaxyKeyAcl.GattState.PRESENT);
+    }
+
+    static GalaxyKeyPeer resolveConnectedAdvertisedPeer(CarKeyConnections snapshot, GalaxyKeyPeer recognized,
+                                                      String selectedAddress, String savedName,
+                                                      String advertisedNamedAddress,
+                                                      java.util.function.Predicate<String> hasConnectedKey) {
+        if (!GalaxyKeyAddresses.isValidAddress(advertisedNamedAddress)
+                || selectedAddress.equalsIgnoreCase(advertisedNamedAddress)) {
+            return recognized;
+        }
+        if (!GalaxyKeyPeer.Names.GALAXY.isFullName(savedName)) return recognized;
+        if (recognized != null) {
+            if (!recognized.address().equalsIgnoreCase(advertisedNamedAddress)
+                    || recognized.matchesFullVehicleName(savedName)
+                    || GalaxyKeyPeer.namesConflict(savedName, recognized.name())) {
+                return recognized;
+            }
+            return new GalaxyKeyPeer(recognized.address(), savedName, true);
+        }
+        if (!snapshot.includes(advertisedNamedAddress) && !hasConnectedKey.test(advertisedNamedAddress)) return null;
+        return new GalaxyKeyPeer(advertisedNamedAddress, savedName, true);
     }
 
     private boolean hasStableNamedConnection(KeyAddressObservation previous, String address, long now) {
