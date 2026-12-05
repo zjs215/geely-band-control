@@ -9,14 +9,15 @@ import android.content.Intent;
 final class MiuiKeyService {
     private MiuiKeyService() {}
 
-    static boolean start(Context context, ComponentName component, String action, ScanResult scanResult) {
+    static GalaxyKeyWakePolicy.Result start(Context context, ComponentName component, String action, ScanResult scanResult) {
         Intent intent = new Intent(action).setComponent(component)
                 .putExtra("setCarId", "")
                 .putExtra("ScanResult", scanResult);
         try {
-            return context.startService(intent) != null;
-        } catch (SecurityException | IllegalStateException | IllegalArgumentException unavailable) {
-            return false;
+            return context.startService(intent) != null
+                    ? GalaxyKeyWakePolicy.Result.STARTED : GalaxyKeyWakePolicy.Result.UNAVAILABLE;
+        } catch (SecurityException | IllegalStateException | IllegalArgumentException denied) {
+            return GalaxyKeyWakePolicy.Result.BLOCKED;
         }
     }
 }

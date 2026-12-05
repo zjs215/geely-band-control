@@ -2,9 +2,11 @@ package com.otrong.carcontrol.phone;
 
 /** Coordinates pre-refresh and proposal-level lock-state refreshes across proximity services. */
 final class KeyLockRefreshCoordinator {
+    static final long MAX_STALE_LOCK_AGE_MS = GalaxyKeyLockDeliveryPolicy.MAX_CONFIRMED_LOCK_AGE_MS;
     private long activeToken;
     private GalaxyProximityPolicy.Proposal refreshingProposal;
     private GalaxyProximityPolicy.Proposal failedProposal;
+    private GalaxyProximityPolicy.Proposal rejectedExpiredProposal;
     private long preRefreshStartedAtMs;
     private long proposalRefreshStartedAtMs;
     private boolean inFlight;
@@ -26,11 +28,7 @@ final class KeyLockRefreshCoordinator {
         return proposalRefreshStartedAtMs > 0L ? proposalRefreshStartedAtMs : preRefreshStartedAtMs;
     }
 
-    boolean failedForLock(GalaxyProximityPolicy.Proposal proposal) {
-        return proposal != null && proposal.direction() == ControlDirection.LOCK && failedProposal == proposal;
-    }
-
-    boolean allowStaleForUnlock(GalaxyProximityPolicy.Proposal proposal, long nowMs) {
+    boolean canFallbackAfterRefresh(GalaxyProximityPolicy.Proposal proposal, long nowMs) {
         if (proposal == null || proposal.direction() != ControlDirection.UNLOCK) return false;
         boolean attempted = refreshingProposal == proposal || failedProposal == proposal
                 || hasRecentPreRefresh(nowMs);
@@ -42,7 +40,21 @@ final class KeyLockRefreshCoordinator {
 
     boolean shouldWaitWhileRefreshing(GalaxyProximityPolicy.Proposal proposal, long nowMs) {
         if (!inFlightFor(proposal)) return false;
-        return proposal.direction() != ControlDirection.UNLOCK || !allowStaleForUnlock(proposal, nowMs);
+        return !canFallbackAfterRefresh(proposal, nowMs);
+    }
+
+    static boolean canFallbackToStaleState(ControlDirection direction, long wallNow, long observedWall) {
+        return direction == ControlDirection.UNLOCK && observedWall > 0L && wallNow >= observedWall
+                && wallNow - observedWall <= MAX_STALE_LOCK_AGE_MS;
+    }
+
+    boolean rejectedExpiredFallback(GalaxyProximityPolicy.Proposal proposal, long nowMs,
+                                    long wallNow, long observedWall) {
+        if (!canFallbackAfterRefresh(proposal, nowMs) || observedWall <= 0L
+                || canFallbackToStaleState(proposal.direction(), wallNow, observedWall)
+                || rejectedExpiredProposal == proposal) return false;
+        rejectedExpiredProposal = proposal;
+        return true;
     }
 
     long startPreRefresh(long nowMs) {
@@ -97,6 +109,7 @@ final class KeyLockRefreshCoordinator {
         refreshingProposal = null;
         failedProposal = null;
         proposalRefreshStartedAtMs = 0L;
+        rejectedExpiredProposal = null;
     }
 
     void resetAll() {

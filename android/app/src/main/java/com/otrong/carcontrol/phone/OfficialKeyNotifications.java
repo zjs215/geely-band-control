@@ -20,11 +20,16 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.Set;
 
 /** Tracks current official key notifications only. All calls run on the main thread. */
 final class OfficialKeyNotifications {
+    private static final Pattern ENGLISH_LOCK_STATE = Pattern.compile(
+            "(?:(?:vehicle|car|doors?) (?:is |are )?)?(locked|unlocked)[.!]?");
+    private static final Pattern NEGATED_UNLOCK = Pattern.compile("\\b(?:not|never) (?:yet )?unlocked\\b");
     private final String officialPackage;
     OfficialKeyNotifications() { this(BrandConfig.GALAXY.packageName); }
     OfficialKeyNotifications(String officialPackage) { this.officialPackage = officialPackage; }
@@ -84,10 +89,10 @@ final class OfficialKeyNotifications {
             Notification notification = posted.getNotification();
             officialPosts.add(posted.getKey());
             NoticeFields fields = readFields(context, notification.extras, notification.bigContentView);
-            if (!fields.recognized() || fields.views.isEmpty()) {
+            if (!fields.recognized() || !fields.hasButtons()) {
                 NoticeFields compact = readFields(context, notification.extras, notification.contentView);
                 if (compact.recognized()) {
-                    if (!fields.recognized() || !compact.views.isEmpty() && compact.ready == fields.ready
+                    if (!fields.recognized() || compact.hasButtons() && compact.ready == fields.ready
                             && compact.disconnected == fields.disconnected) fields = compact;
                     else fields.disconnected |= compact.disconnected;
                 }
@@ -169,18 +174,49 @@ final class OfficialKeyNotifications {
     }
 
     static ControlDirection direction(CharSequence text) {
-        return switch (text == null ? "" : text.toString().trim()) {
-            case "解锁" -> ControlDirection.UNLOCK;
-            case "上锁", "闭锁" -> ControlDirection.LOCK;
+        return switch (normalize(text)) {
+            case "解锁", "解锁车门", "解锁车辆", "unlock", "unlock doors", "unlock vehicle" -> ControlDirection.UNLOCK;
+            case "上锁", "闭锁", "锁车", "lock", "lock doors", "lock vehicle" -> ControlDirection.LOCK;
             default -> null;
         };
     }
 
     static boolean readyText(String text) {
-        return switch (text) {
+        return switch (normalize(text)) {
             case "已连接", "已连接车辆", "车辆已连接", "蓝牙钥匙已连接", "手机钥匙已连接", "连接状态：已连接", "连接状态:已连接" -> true;
+            case "connected", "vehicle connected", "connected to vehicle", "digital key connected",
+                    "bluetooth key connected", "phone key connected", "connection status: connected" -> true;
             default -> false;
         };
+    }
+
+    private static String normalize(CharSequence text) {
+        return text == null ? "" : text.toString().strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    static Boolean exactLockState(CharSequence label) {
+        String text = normalize(label);
+        var english = ENGLISH_LOCK_STATE.matcher(text);
+        if (english.matches()) return "locked".equals(english.group(1));
+        return switch (text) {
+            case "已锁", "已上锁", "已闭锁", "已锁定", "车门已锁", "车辆已上锁", "车辆已闭锁", "车门已闭锁" -> true;
+            case "已解锁", "未上锁", "车门已解锁", "车辆已解锁", "车门未上锁", "车辆未上锁" -> false;
+            default -> null;
+        };
+    }
+
+    static Boolean lockStateFromText(CharSequence label) {
+        Boolean exact = exactLockState(label);
+        if (exact != null) return exact;
+        String text = normalize(label);
+        if (text.contains("未解锁") || text.contains("没有解锁") || text.contains("还没解锁")
+                || text.contains("不是已解锁") || text.contains("解锁失败")
+                || text.contains("未锁定") && text.contains("已锁定")
+                || NEGATED_UNLOCK.matcher(text).find()) return null;
+        boolean locked = text.contains("已上锁") || text.contains("已闭锁") || text.contains("已锁定");
+        boolean unlocked = text.contains("已解锁") || text.contains("未上锁");
+        if (locked == unlocked) return null;
+        return locked;
     }
 
     private static void add(Map<ControlDirection, List<Button>> slots, ControlDirection direction, Button button) {
@@ -189,31 +225,39 @@ final class OfficialKeyNotifications {
 
     private static final class NoticeFields {
         final EnumMap<ControlDirection, List<Button>> views = new EnumMap<>(ControlDirection.class);
+        final EnumMap<ControlDirection, List<Button>> identifiedViews = new EnumMap<>(ControlDirection.class);
         boolean keyNotice;
         boolean ready;
         boolean disconnected;
         Boolean lockState;
+        int lockStatePriority;
 
         boolean recognized() { return keyNotice && (ready || disconnected); }
+        boolean hasButtons() { return !views.isEmpty() || !identifiedViews.isEmpty(); }
 
         void observeText(CharSequence value) {
-            if (value == null) return;
-            String text = value.toString().replaceAll("\\s+", "");
-            keyNotice |= text.contains("蓝牙钥匙") || text.contains("手机钥匙");
-            ready |= readyText(text);
-            disconnected |= text.contains("未连接") || text.contains("已断开") || text.contains("连接中");
-            Boolean parsedLock = parseLockState(text);
-            if (parsedLock != null) lockState = parsedLock;
+            observeText(value, false);
         }
 
-        static Boolean parseLockState(String text) {
-            if (text.contains("已上锁") || text.contains("已闭锁") || text.contains("已锁定") || "已锁".equals(text)) {
-                return Boolean.TRUE;
+        private void observeText(CharSequence value, boolean knownStatusView) {
+            if (value == null) return;
+            String text = normalize(value);
+            String compact = text.replace(" ", "");
+            keyNotice |= compact.contains("蓝牙钥匙") || compact.contains("手机钥匙")
+                    || text.contains("bluetooth key") || text.contains("digital key") || text.contains("phone key");
+            ready |= readyText(text) || readyText(compact);
+            disconnected |= compact.contains("未连接") || compact.contains("已断开") || compact.contains("连接中")
+                    || text.contains("disconnected") || text.contains("not connected") || text.contains("connecting");
+            Boolean exact = exactLockState(text);
+            Boolean parsed = exact != null ? exact : lockStateFromText(text);
+            if (parsed == null) return;
+            int priority = knownStatusView ? 3 : exact != null ? 2 : 1;
+            if (priority > lockStatePriority) {
+                lockStatePriority = priority;
+                lockState = parsed;
+            } else if (priority == lockStatePriority && !parsed.equals(lockState)) {
+                lockState = null;
             }
-            if (text.contains("已解锁") || text.contains("未上锁")) {
-                return Boolean.FALSE;
-            }
-            return null;
         }
 
         void visit(View view) {
@@ -234,10 +278,10 @@ final class OfficialKeyNotifications {
                 default -> { }
             }
             if (view instanceof TextView text) {
-                observeText(text.getText());
+                observeText(text.getText(), "notif_tv_status_conn".equals(id) || idDirection(id) != null);
                 if (view.isEnabled() && view.hasOnClickListeners()) {
                     ControlDirection direction = viewDirection(id, text.getText());
-                    add(views, direction, new Button(null, view));
+                    add(idDirection(id) == null ? views : identifiedViews, direction, new Button(null, view));
                 }
             }
             if (view instanceof ViewGroup group) {
@@ -246,6 +290,9 @@ final class OfficialKeyNotifications {
         }
 
         Button choose(ControlDirection direction, Map<ControlDirection, List<Button>> actions) {
+            List<Button> identified = identifiedViews.getOrDefault(direction, List.of());
+            if (identified.size() == 1) return identified.get(0);
+            if (identified.size() > 1) return null;
             List<Button> standard = actions.getOrDefault(direction, List.of());
             if (standard.size() == 1) return standard.get(0);
             List<Button> rendered = views.getOrDefault(direction, List.of());
@@ -255,12 +302,16 @@ final class OfficialKeyNotifications {
 
     static ControlDirection viewDirection(String id, CharSequence label) {
         ControlDirection text = direction(label);
-        ControlDirection resource = switch (id) {
+        ControlDirection resource = idDirection(id);
+        if (text != null && resource != null && text != resource) return null;
+        return resource != null ? resource : text;
+    }
+
+    private static ControlDirection idDirection(String id) {
+        return switch (id) {
             case "notif_tv_lock" -> ControlDirection.LOCK;
             case "notif_tv_unlock" -> ControlDirection.UNLOCK;
             default -> null;
         };
-        if (text != null && resource != null && text != resource) return null;
-        return text != null ? text : resource;
     }
 }

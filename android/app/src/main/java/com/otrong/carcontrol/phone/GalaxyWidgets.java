@@ -792,17 +792,15 @@ class GalaxyWidgets implements BrandAdapter {
         return checkGalaxyPhoneLock(now, (ControlDirection) null);
     }
 
-    PhoneLockCheck checkGalaxyPhoneLock(long now, boolean allowStaleForLock) {
-        return checkGalaxyPhoneLock(now, allowStaleForLock ? ControlDirection.LOCK : null);
-    }
-
     PhoneLockCheck checkGalaxyPhoneLock(long now, ControlDirection allowStaleDirection) {
         Card card = primary();
         if (config != BrandConfig.GALAXY || card == null) {
             return new PhoneLockCheck(null, "请先绑定银河官方小组件");
         }
         long observedAtWallMs = freshLockObservedAt(card, now);
-        boolean fallbackValidReading = observedAtWallMs <= 0L && allowStaleDirection != null && card.validReading;
+        long cachedAt = cachedLockObservedAt(now);
+        boolean fallbackValidReading = observedAtWallMs <= 0L
+                && KeyLockRefreshCoordinator.canFallbackToStaleState(allowStaleDirection, now, cachedAt);
         if (observedAtWallMs <= 0L && !fallbackValidReading) {
             return new PhoneLockCheck(null, "请刷新银河车况后重新核对车锁", true);
         }
@@ -831,7 +829,7 @@ class GalaxyWidgets implements BrandAdapter {
                                 ? "请刷新银河车况后重新核对解锁状态" : "请刷新银河车况后重新核对上锁状态",
                         true);
             }
-            observedAtWallMs = card.latest.updatedAt();
+            observedAtWallMs = cachedAt;
         }
         return new PhoneLockCheck(target, "", false, observedAtWallMs, card.view.revision);
     }
@@ -839,6 +837,16 @@ class GalaxyWidgets implements BrandAdapter {
     long freshLockObservedAt(Card card, long now) {
         return card.validReading ? lockObservedAt(card.latest.updatedAt(), card.confirmedReadingWall,
                 card.confirmedReadingElapsed, now, SystemClock.elapsedRealtime()) : 0L;
+    }
+
+    long cachedLockObservedAt(long now) {
+        Card card = primary();
+        if (card == null || !card.validReading) return 0L;
+        long report = card.latest.updatedAt();
+        long age = SystemClock.elapsedRealtime() - card.confirmedReadingElapsed;
+        return card.confirmedReadingElapsed >= 0L && age >= 0L
+                && age <= KeyLockRefreshCoordinator.MAX_STALE_LOCK_AGE_MS && card.confirmedReadingWall <= now
+                ? Math.max(card.confirmedReadingWall, report) : report;
     }
 
     static long lockObservedAt(long reported, long received, long receivedElapsed, long now, long elapsedNow) {

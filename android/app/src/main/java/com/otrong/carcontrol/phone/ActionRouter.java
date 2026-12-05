@@ -473,9 +473,7 @@ final class ActionRouter {
         if (!app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) {
             return new DispatchResult("blocked", "顶部小组件或授权已变化，请重新核对本车");
         }
-        ControlDirection staleDirection = allowStaleForLock
-                && (direction == ControlDirection.LOCK && !requireConfirmedLock
-                        || direction == ControlDirection.UNLOCK)
+        ControlDirection staleDirection = allowStaleForLock && direction == ControlDirection.UNLOCK
                 ? direction : null;
         var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection);
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
@@ -530,7 +528,7 @@ final class ActionRouter {
         }
         long now = System.currentTimeMillis();
         OfficialKeyNotifications.Button notice = preferNotification
-                ? app.galaxyKeyNotifications.button(direction) : null;
+                ? automaticKeyButton(direction, now, allowStaleForLock) : null;
         if (notice != null && proximity.hasUniqueConnectedVehicle(selected) && proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck(null, notice, "", false);
         }
@@ -540,6 +538,15 @@ final class ActionRouter {
             return new ProximityLockCheck("车辆图或官方 App 版本已变化，请重新核对绑定");
         }
         return new ProximityLockCheck(evidence.target(), null, evidence.reason(), evidence.needsRefresh());
+    }
+
+    private OfficialKeyNotifications.Button automaticKeyButton(ControlDirection direction, long now, boolean staleUnlock) {
+        var notices = app.galaxyKeyNotifications;
+        long postedAt = notices.postedAt();
+        boolean fresh = !GalaxyKeyLockDeliveryPolicy.isStaleNotification(postedAt, now);
+        boolean boundedFallback = staleUnlock && Boolean.TRUE.equals(notices.explicitLockState())
+                && KeyLockRefreshCoordinator.canFallbackToStaleState(direction, now, postedAt);
+        return fresh || boundedFallback ? notices.button(direction) : null;
     }
 
     DispatchResult executeGalaxyProximityLock(GalaxyProximity.Binding selected, ControlDirection direction,
@@ -561,7 +568,7 @@ final class ActionRouter {
             return new DispatchResult("satisfied", direction == ControlDirection.LOCK ? "卡片当前已锁" : "卡片当前已解锁");
         }
         if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "蓝牙距离证据已变化或过期");
-        if (check.notice() != null) return dispatchGalaxyKeyNotification(selected, direction, check.notice());
+        if (check.notice() != null) return dispatchGalaxyKeyNotification(selected, direction, check.notice(), allowStaleForLock);
         lastNotificationLockPostedAt = -1L;
         return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
     }
@@ -595,18 +602,19 @@ final class ActionRouter {
         }
         if (!stillInRange.getAsBoolean()) return new DispatchResult("blocked", "补锁期限或蓝牙距离证据已失效");
         if (check.notice() != null) {
-            return dispatchGalaxyKeyNotification(selected, ControlDirection.LOCK, check.notice());
+            return dispatchGalaxyKeyNotification(selected, ControlDirection.LOCK, check.notice(), false);
         }
         return dispatchControl(new AuthorizedTarget(LegacyEntry.PROXIMITY, null, CarAction.LOCK, target, null, null));
     }
 
     private DispatchResult dispatchGalaxyKeyNotification(GalaxyProximity.Binding selected, ControlDirection direction,
-                                                         OfficialKeyNotifications.Button button) {
+                                                         OfficialKeyNotifications.Button button, boolean allowStaleForUnlock) {
         long postedAt = app.galaxyKeyNotifications.postedAt();
         try {
             if (!button.send()) return new DispatchResult("unknown", "官方通知按钮未确认交付，请核对实车");
         } catch (PendingIntent.CanceledException canceled) {
-            OfficialKeyNotifications.Button refreshed = app.galaxyKeyNotifications.button(direction);
+            OfficialKeyNotifications.Button refreshed = automaticKeyButton(
+                    direction, System.currentTimeMillis(), allowStaleForUnlock);
             if (refreshed != null && refreshed != button) {
                 postedAt = app.galaxyKeyNotifications.postedAt();
                 try {

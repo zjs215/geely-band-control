@@ -95,7 +95,9 @@ final class GalaxyConnectedRssi {
     boolean connected() { return connected; }
     boolean measuring() { return gatt != null; }
     String status() { return status; }
-    void observeRotationCandidate(String address) { bondProbe.observe(address); }
+    void observeRotationCandidate(String address, boolean matchesVehicleBeacon) {
+        bondProbe.observe(address, matchesVehicleBeacon);
+    }
     boolean hasRotationCandidate() { return bondProbe.present(); }
     boolean triedOriginalBond() { return bondProbe.attempted(); }
     boolean checkingOriginalBond() { return checkingOriginalBond && gatt != null; }

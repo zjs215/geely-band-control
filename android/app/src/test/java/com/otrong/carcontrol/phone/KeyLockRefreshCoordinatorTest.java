@@ -18,16 +18,16 @@ public final class KeyLockRefreshCoordinatorTest {
         assertEquals(0L, coordinator.startOrAdoptProposalRefresh(proposal, 4_000L));
         assertTrue(coordinator.inFlightFor(proposal));
         assertTrue(coordinator.shouldWaitWhileRefreshing(proposal, 4_000L));
-        assertFalse(coordinator.allowStaleForUnlock(proposal, 4_499L));
+        assertFalse(coordinator.canFallbackAfterRefresh(proposal, 4_499L));
         assertTrue(coordinator.shouldWaitWhileRefreshing(proposal, 4_499L));
 
-        assertTrue(coordinator.allowStaleForUnlock(proposal, 4_500L));
+        assertTrue(coordinator.canFallbackAfterRefresh(proposal, 4_500L));
         assertFalse(coordinator.shouldWaitWhileRefreshing(proposal, 4_500L));
 
         // Reset invalidates late callback tokens and prepares a fresh next visit.
         coordinator.resetAll();
         coordinator.complete(preToken, false);
-        assertFalse(coordinator.allowStaleForUnlock(proposal, 5_000L));
+        assertFalse(coordinator.canFallbackAfterRefresh(proposal, 5_000L));
     }
 
     @Test public void failedPreRefreshImmediatelyAllowsFallbackWithoutRepeatingSlowWait() {
@@ -38,16 +38,16 @@ public final class KeyLockRefreshCoordinatorTest {
 
         var proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, 3_000L);
         assertEquals(0L, coordinator.startOrAdoptProposalRefresh(proposal, 3_000L));
-        assertTrue(coordinator.allowStaleForUnlock(proposal, 3_000L));
+        assertTrue(coordinator.canFallbackAfterRefresh(proposal, 3_000L));
 
         // A pre-refresh failure from UNLOCK must not bypass wait on LOCK.
         var lockProposal = new GalaxyProximityPolicy.Proposal(ControlDirection.LOCK, 3_100L);
-        assertFalse(coordinator.failedForLock(lockProposal));
+        assertFalse(coordinator.canFallbackAfterRefresh(lockProposal, 3_100L));
         long lockToken = coordinator.startOrAdoptProposalRefresh(lockProposal, 3_100L);
         assertTrue(lockToken > 0L);
         assertTrue(coordinator.shouldWaitWhileRefreshing(lockProposal, 10_000L));
         coordinator.complete(lockToken, false);
-        assertTrue(coordinator.failedForLock(lockProposal));
+        assertFalse(coordinator.canFallbackAfterRefresh(lockProposal, 10_000L));
     }
 
     @Test public void clearingCanceledProposalPreservesRunningPreRefreshUntilReset() {
@@ -61,6 +61,16 @@ public final class KeyLockRefreshCoordinatorTest {
         coordinator.complete(preToken, true);
         assertFalse(coordinator.inFlight());
         var unlock = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, 5_000L);
-        assertFalse(coordinator.allowStaleForUnlock(unlock, 5_000L));
+        assertFalse(coordinator.canFallbackAfterRefresh(unlock, 5_000L));
+    }
+
+    @Test public void fallbackRequiresATimestampWithinNinetySecondsAndUnlockDirection() {
+        long wall = 200_000L;
+        assertTrue(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, wall, wall - 30_000L));
+        assertTrue(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, wall, wall - 90_000L));
+        assertFalse(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, wall, wall - 120_000L));
+        assertFalse(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, wall, wall + 1L));
+        assertFalse(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.UNLOCK, wall, 0L));
+        assertFalse(KeyLockRefreshCoordinator.canFallbackToStaleState(ControlDirection.LOCK, wall, wall - 30_000L));
     }
 }

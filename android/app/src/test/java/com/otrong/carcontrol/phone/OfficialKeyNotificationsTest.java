@@ -13,6 +13,20 @@ public final class OfficialKeyNotificationsTest {
         assertEquals(ControlDirection.UNLOCK, OfficialKeyNotifications.direction("解锁"));
         assertEquals(ControlDirection.LOCK, OfficialKeyNotifications.direction("上锁"));
         assertEquals(ControlDirection.LOCK, OfficialKeyNotifications.direction(" 闭锁 "));
+        assertEquals(ControlDirection.UNLOCK, OfficialKeyNotifications.direction("UnLock"));
+        assertEquals(ControlDirection.LOCK, OfficialKeyNotifications.direction("LOCK"));
+    }
+
+    @Test public void distinguishesEnglishAndChineseStateFromActionsAndNegations() {
+        assertEquals(Boolean.FALSE, OfficialKeyNotifications.lockStateFromText("Doors are UnLocked"));
+        assertEquals(Boolean.TRUE, OfficialKeyNotifications.lockStateFromText("Vehicle is Locked."));
+        assertEquals(Boolean.TRUE, OfficialKeyNotifications.lockStateFromText("钥匙状态：车辆已闭锁"));
+        assertNull(OfficialKeyNotifications.lockStateFromText("Unlock"));
+        assertNull(OfficialKeyNotifications.lockStateFromText("Vehicle is not unlocked"));
+        assertNull(OfficialKeyNotifications.lockStateFromText("车门尚未解锁"));
+        assertNull(OfficialKeyNotifications.lockStateFromText("车辆已闭锁，车辆已解锁"));
+        assertTrue(OfficialKeyNotifications.readyText("Bluetooth Key Connected"));
+        assertFalse(OfficialKeyNotifications.readyText("Digital Key Disconnected"));
     }
 
     @Test public void ignoresToggleAndDescriptiveLabels() {

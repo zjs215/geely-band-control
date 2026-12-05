@@ -14,7 +14,7 @@ public class PocketProximityTest {
     private static final GalaxyUnlockProfiles.Choice LOCK = new GalaxyUnlockProfiles.Choice("上锁", -85, List.of());
     private static final GalaxyProximityPolicy.Tuning LYNK = new GalaxyProximityPolicy.Tuning(
             4_000L, 3_000L, 1_000L, 2_500L, 6_000L, 3_500L,
-            GalaxyProximityPolicy.Tuning.DEFAULT.requestAgeMs(), 3, -85);
+            GalaxyProximityPolicy.Tuning.DEFAULT.requestAgeMs(), 3, -85, 0, 0, 0, 12_000, false);
 
     @Test public void defaultPocketThresholdHasASeparateMarginAndDistanceLimit() {
         assertEquals(-83, PocketApproach.threshold(-75, -85));
@@ -23,13 +23,13 @@ public class PocketProximityTest {
         assertEquals(-90, PocketApproach.threshold(-90, -95));
     }
 
-    @Test public void defaultApproachCanOfferUnlockWithoutChangingEitherRawBand() {
+    @Test public void defaultApproachCanOfferUnlockAtItsOwnThreshold() {
         var rig = new Ranging(true);
         var proposal = rig.approach();
         assertTrue(proposal.pocketUnlock());
         assertEquals(ControlDirection.UNLOCK, proposal.direction());
         assertEquals(GalaxyProximityPolicy.Band.MIDDLE, rig.engine.activePolicy(ControlDirection.UNLOCK).signalBand());
-        assertEquals(GalaxyProximityPolicy.Band.MIDDLE, rig.engine.activePolicy(ControlDirection.LOCK).signalBand());
+        assertEquals(GalaxyProximityPolicy.Band.FAR, rig.engine.activePolicy(ControlDirection.LOCK).signalBand());
         assertEquals(-83, rig.engine.smoothedRssi(ControlDirection.UNLOCK));
         assertTrue(rig.engine.isProposalValid(ControlDirection.UNLOCK, 1, rig.now, proposal, LocalDateTime.now()));
     }
@@ -72,7 +72,8 @@ public class PocketProximityTest {
 
     @Test public void coverDwellFreshnessAndSourceChangesRevokePendingUnlock() {
         var approach = new PocketApproach();
-        var timing = new GalaxyProximityPolicy.Tuning(3_000, 2_500, 300, 2_000, 6_000, 8_000, 12_000, 3, -85);
+        var timing = new GalaxyProximityPolicy.Tuning(
+                3_000, 2_500, 300, 2_000, 6_000, 8_000, 12_000, 3, -85, 0, 0, 0, 12_000, false);
         approach.record(UNLOCK, 10_000, -83, -95, -95, -95, 10_050, timing);
         for (long at : new long[]{10_100, 10_250, 10_500, 10_799}) {
             approach.record(UNLOCK, 10_000, -83, -83, -83, -83, at, timing);

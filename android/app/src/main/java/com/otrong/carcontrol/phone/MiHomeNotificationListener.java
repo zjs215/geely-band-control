@@ -7,70 +7,55 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 public class MiHomeNotificationListener extends NotificationListenerService {
-    private static final long REBIND_DELAY_MS = 1_500L;
-    private static final long RECOVERY_TIMEOUT_MS = 2_500L;
-    private static final long COMPONENT_TOGGLE_COOLDOWN_MS = 30_000L;
-
-    private static Handler mainHandler;
+    private static final long RECOVERY_COOLDOWN_MS = 5 * 60_000L;
     private static MiHomeNotificationListener bound;
-    private static long lastComponentToggleMs;
-    private static Runnable pendingRebind;
-    private static Runnable pendingRecovery;
+    private static long lastRecoveryMs = -1L;
+    private static boolean tryComponentToggle;
     private boolean readingGalaxyKey;
-
-    private static Handler mainHandler() {
-        if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
-        return mainHandler;
-    }
 
     private static ComponentName componentName(Context context) {
         return new ComponentName(context, com.garage.bandcontrol.MiHomeNotificationListener.class);
     }
 
     static boolean hasAccess(Context context) {
-        return context.getSystemService(NotificationManager.class)
-                .isNotificationListenerAccessGranted(componentName(context));
+        var manager = context.getSystemService(NotificationManager.class);
+        return manager != null && manager.isNotificationListenerAccessGranted(componentName(context));
     }
 
     static void syncBinding(GarageApp app) {
         MiHomeNotificationListener current = bound;
         if (current != null) {
-            cancelPendingRecovery();
             current.syncGalaxyKey();
             return;
         }
-        if (app.needsNotificationListener() && hasAccess(app)) {
-            requestRebindAndScheduleRecovery(app);
+        recoverIfNeeded(app);
+    }
+
+    static void recoverIfNeeded(GarageApp app) {
+        long now = SystemClock.elapsedRealtime();
+        if (bound != null || !app.needsNotificationListener() || !hasAccess(app)
+                || !canRecover(now, lastRecoveryMs)) return;
+        lastRecoveryMs = now;
+        var component = componentName(app);
+        boolean toggle = tryComponentToggle;
+        tryComponentToggle = !tryComponentToggle;
+        try {
+            if (toggle) toggleComponentBinding(app, component);
+            else requestRebind(component);
+            app.appendEvent("通知监听恢复", toggle ? "已重新启用监听组件" : "已请求系统重新绑定", false);
+        } catch (RuntimeException unavailable) {
+            app.appendEvent("通知监听恢复", "系统未接受恢复请求", true);
         }
     }
 
-    private static void requestRebindAndScheduleRecovery(Context context) {
-        Context appContext = context.getApplicationContext();
-        ComponentName component = componentName(appContext);
-        requestRebindSafely(component);
-        if (pendingRecovery != null) return;
-        pendingRecovery = () -> {
-            pendingRecovery = null;
-            if (bound != null || !hasAccess(appContext)) return;
-            long now = SystemClock.elapsedRealtime();
-            if (!canToggleComponent(now, lastComponentToggleMs)) return;
-            lastComponentToggleMs = now;
-            toggleComponentBinding(appContext, component);
-            requestRebindSafely(component);
-        };
-        mainHandler().postDelayed(pendingRecovery, RECOVERY_TIMEOUT_MS);
-    }
-
-    static boolean canToggleComponent(long nowElapsedMs, long lastToggleElapsedMs) {
-        return lastToggleElapsedMs == 0L || nowElapsedMs - lastToggleElapsedMs >= COMPONENT_TOGGLE_COOLDOWN_MS;
+    static boolean canRecover(long nowElapsedMs, long lastAttemptElapsedMs) {
+        return lastAttemptElapsedMs < 0L || nowElapsedMs - lastAttemptElapsedMs >= RECOVERY_COOLDOWN_MS;
     }
 
     private static void toggleComponentBinding(Context context, ComponentName component) {
@@ -81,42 +66,9 @@ public class MiHomeNotificationListener extends NotificationListenerService {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
     }
 
-    private static void requestRebindSafely(ComponentName component) {
-        try {
-            requestRebind(component);
-        } catch (RuntimeException ignored) {
-        }
-    }
-
-    private static void scheduleRebind(Context context) {
-        Context appContext = context.getApplicationContext();
-        Handler handler = mainHandler();
-        if (pendingRebind != null) handler.removeCallbacks(pendingRebind);
-        pendingRebind = () -> {
-            pendingRebind = null;
-            if (bound == null && hasAccess(appContext)) {
-                requestRebindAndScheduleRecovery(appContext);
-            }
-        };
-        handler.postDelayed(pendingRebind, REBIND_DELAY_MS);
-    }
-
-    private static void cancelPendingRecovery() {
-        if (pendingRebind == null && pendingRecovery == null) return;
-        Handler handler = mainHandler();
-        if (pendingRebind != null) {
-            handler.removeCallbacks(pendingRebind);
-            pendingRebind = null;
-        }
-        if (pendingRecovery != null) {
-            handler.removeCallbacks(pendingRecovery);
-            pendingRecovery = null;
-        }
-    }
-
     @Override public void onListenerConnected() {
         bound = this;
-        cancelPendingRecovery();
+        tryComponentToggle = false;
         app().setVoiceListenerConnected(true);
         syncGalaxyKey();
     }
@@ -158,9 +110,7 @@ public class MiHomeNotificationListener extends NotificationListenerService {
 
     @Override public void onListenerDisconnected() {
         clearBinding();
-        if (app().needsNotificationListener() && hasAccess(this)) {
-            scheduleRebind(this);
-        }
+        recoverIfNeeded(app());
     }
 
     @Override public void onDestroy() {

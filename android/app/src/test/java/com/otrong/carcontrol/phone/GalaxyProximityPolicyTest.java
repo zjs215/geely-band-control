@@ -22,6 +22,8 @@ public final class GalaxyProximityPolicyTest {
         samples(policy, -66, 2_000);
         assertEquals(GalaxyProximityPolicy.Band.NEAR, policy.signalBand());
         assertNull(policy.pending(5_001));
+        assertFalse(policy.hasFreshSample(5_001));
+        assertNull(policy.pending(17_001));
         assertNull(policy.signalBand());
     }
 
@@ -51,7 +53,7 @@ public final class GalaxyProximityPolicyTest {
         assertNull(policy.pending(8_000));
         policy.receive(-90, 4_500, 8_000);
         samples(policy, -90, 8_100, 9_100, 10_100, 11_100);
-        assertNull(policy.pending(11_100));
+        assertEquals(ControlDirection.LOCK, policy.pending(11_100).direction());
     }
 
     @Test public void sameVehicleSourceChangeKeepsArmingButRequiresNewNearSamples() {
@@ -121,7 +123,7 @@ public final class GalaxyProximityPolicyTest {
         GalaxyProximityPolicy policy = new GalaxyProximityPolicy();
         samples(policy, -70, 0, 500, 1_000, 2_000, 3_000, 4_000);
         assertEquals(GalaxyProximityPolicy.Visit.NEAR, policy.visit());
-        assertFalse(policy.tryRelockRecovery(true, 5_000L, 1_000L, 4_500L));
+        assertFalse(policy.tryRelockRecovery(true, 5_000L, 1_000L, 5_000L, 4_500L, true));
         assertNull(policy.pending(4_500L));
     }
 
@@ -134,9 +136,9 @@ public final class GalaxyProximityPolicyTest {
         policy.consume();
         samples(policy, -70, 13_000, 14_000, 15_000);
         // Lock reading older than unlock cannot trigger recovery.
-        assertFalse(policy.tryRelockRecovery(true, 11_000L, 12_000L, 15_500L));
+        assertFalse(policy.tryRelockRecovery(true, 11_000L, 12_000L, 15_500L, 15_500L, false));
         // Newer confirmed LOCKED resets to WAITING (not directly AWAY), requiring far + return.
-        assertTrue(policy.tryRelockRecovery(true, 15_000L, 12_000L, 15_500L));
+        assertTrue(policy.tryRelockRecovery(true, 15_000L, 12_000L, 15_500L, 15_500L, false));
         assertEquals(GalaxyProximityPolicy.Visit.WAITING, policy.visit());
         samples(policy, -70, 16_000, 17_000, 18_000);
         assertNull(policy.pending(18_000));
@@ -181,7 +183,75 @@ public final class GalaxyProximityPolicyTest {
         assertTrue(lockPolicy.recheckingRange(lockProposal));
         assertNull(lockPolicy.pending(10_500));
         samples(lockPolicy, -90, 11_500, 12_500, 13_500, 15_000);
-        assertEquals(lockProposal, lockPolicy.pending(26_000));
+        assertEquals(lockProposal, lockPolicy.pending(15_000));
+        assertNull(lockPolicy.pending(26_000));
+    }
+
+    @Test public void vehicleTuningRetainsNearAcrossAnEightDbDipAndAwayAcrossTwelveSeconds() {
+        var policy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        samples(policy, -70, 0, 500, 1_000, 1_500);
+        samples(policy, -78, 2_000);
+        assertEquals(GalaxyProximityPolicy.Visit.NEAR, policy.visit());
+        assertNull(policy.pending(2_000));
+
+        var away = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        for (long at = 0L; at <= 8_000L; at += 500L) away.receive(-92, at, at);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, away.visit());
+        samples(away, -67, 20_000, 20_500);
+        assertNull(away.pending(20_500));
+        samples(away, -67, 21_000);
+        assertEquals(ControlDirection.UNLOCK, away.pending(21_000).direction());
+        assertEquals(1L, away.retainedGaps());
+    }
+
+    @Test public void quickRelockNeedsConfirmedShortDepartureAndFreshStableNear() {
+        var policy = previouslyUnlocked();
+        assertTrue(policy.tryRelockRecovery(true, 100_000L, 98_000L, 100_500L, 4_000L, true));
+        samples(policy, -80, 4_500, 5_000, 5_500, 6_000, 6_500, 7_000);
+        samples(policy, -66, 7_500, 8_000, 8_500, 9_000, 9_500, 10_000);
+        assertNull(policy.pending(10_000L));
+        samples(policy, -66, 10_500);
+        var quick = policy.pending(10_500L);
+        assertEquals(GalaxyProximityPolicy.ProposalSource.QUICK_RELOCK_RETURN, quick.source());
+        assertEquals(ControlDirection.UNLOCK, quick.direction());
+        policy.consume();
+        samples(policy, -66, 11_000, 11_500, 12_000);
+        assertNull(policy.pending(12_000L));
+    }
+
+    @Test public void quickRelockRejectsStaleLockBriefDipAndSampleGap() {
+        var stale = previouslyUnlocked();
+        assertFalse(stale.tryRelockRecovery(true, 100_000L, 98_000L, 190_001L, 4_000L, true));
+
+        var dip = previouslyUnlocked();
+        assertTrue(dip.tryRelockRecovery(true, 100_000L, 98_000L, 100_500L, 4_000L, true));
+        samples(dip, -80, 4_500, 5_000);
+        samples(dip, -66, 5_500, 6_000, 6_500, 7_000, 7_500, 8_000, 8_500, 9_000);
+        assertNull(dip.pending(9_000L));
+
+        var gap = previouslyUnlocked();
+        assertTrue(gap.tryRelockRecovery(true, 100_000L, 98_000L, 100_500L, 4_000L, true));
+        samples(gap, -80, 4_500, 5_000, 5_500, 6_000, 6_500, 7_000);
+        samples(gap, -66, 10_001, 10_500, 11_000, 11_500, 12_000, 12_500, 13_000);
+        assertNull(gap.pending(13_000L));
+    }
+
+    @Test public void quickPathExpiresAndTheOptOutKeepsTheStandardReturn() {
+        for (boolean enabled : List.of(false, true)) {
+            var policy = previouslyUnlocked();
+            long wall = enabled ? 188_000L : 100_000L;
+            assertTrue(policy.tryRelockRecovery(true, 100_000L, 98_000L, wall, 4_000L, enabled));
+            samples(policy, -80, 4_500, 5_000, 5_500, 6_000, 6_500, 7_000);
+            samples(policy, -66, 7_500, 8_000, 8_500, 9_000, 9_500, 10_000, 10_500, 11_000);
+            assertNull(policy.pending(11_000L));
+        }
+    }
+
+    private static GalaxyProximityPolicy previouslyUnlocked() {
+        var policy = new GalaxyProximityPolicy(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        samples(policy, -66, 0, 500, 1_000, 1_500, 2_000, 2_500, 3_000, 3_500, 4_000);
+        policy.markUnlocked();
+        return policy;
     }
 
     private static void samples(GalaxyProximityPolicy policy, int rssi, long... times) {

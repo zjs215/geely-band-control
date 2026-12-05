@@ -103,29 +103,30 @@ final class KeyPanelSmoke {
         }
     }
 
-    /** Run with the emulator proximity value set below 3 cm and the screen asleep. */
+    /** Run with the emulator still, the proximity value below 3 cm, and the screen asleep. */
     static String exercisePocketDetector(Instrumentation runner) throws Exception {
         var context = runner.getTargetContext();
         var power = context.getSystemService(PowerManager.class);
         require(power != null && !power.isInteractive(), "emulator screen must be asleep");
-        require(PocketDetector.supported(context), "emulator has no proximity sensor");
+        require(PocketDetector.supported(context), "emulator has no proximity or movement sensor");
         var changed = new AtomicInteger();
-        var detector = new PocketDetector(context, new Handler(Looper.getMainLooper()), changed::incrementAndGet);
+        var detector = new PocketDetector(context, new Handler(Looper.getMainLooper()),
+                () -> false, changed::incrementAndGet, () -> {});
         long start = SystemClock.elapsedRealtime();
         try {
             runner.runOnMainSync(() -> detector.observe(true, start, start, false));
             long deadline = start + 3_000;
             while (changed.get() == 0 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(30);
             require(changed.get() > 0, "missing Android proximity callback");
-            FutureTask<Long> covered = new FutureTask<>(detector::coveredSince);
+            FutureTask<String> covered = new FutureTask<>(() -> detector.status(SystemClock.elapsedRealtime()));
             runner.runOnMainSync(covered);
-            require(covered.get() >= start, "Android sensor did not report covered");
+            require("检测到遮挡，等待手机移动".equals(covered.get()), "stationary cover did not require movement");
 
             runner.runOnMainSync(() -> detector.update(true, start + 60_001));
             FutureTask<Long> released = new FutureTask<>(detector::coveredSince);
             runner.runOnMainSync(released);
             require(released.get() < 0, "idle sensor listener still provides evidence");
-            return "PASS screen-off proximity callback and idle listener release.";
+            return "PASS screen-off proximity callback, stationary cover rejection and idle listener release.";
         } finally {
             runner.runOnMainSync(detector::reset);
         }

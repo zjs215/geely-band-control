@@ -30,6 +30,7 @@ final class BleCarTransport implements CarTransport {
     private ScanCallback scanCallback;
     private BroadcastReceiver aclReceiver;
     private boolean aclConnected;
+    private final VehicleBeaconVerifier scanTimestamps = new VehicleBeaconVerifier();
 
     @Override public boolean supported() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
@@ -131,8 +132,11 @@ final class BleCarTransport implements CarTransport {
                 }
                 if (!address.equals(seen)
                         && !KeyReconnectDiscovery.matchesName(reconnectName, advertisedName(result))) return;
-                long at = result.getTimestampNanos() / 1_000_000;
-                samples.accept(result, new Sample(seen, result.getRssi(), at, SystemClock.elapsedRealtime(), "ble_scan"));
+                long timestamp = result.getTimestampNanos();
+                long at = timestamp / 1_000_000;
+                long now = SystemClock.elapsedRealtime();
+                if (at > now || !scanTimestamps.newTimestamp(seen, timestamp)) return;
+                samples.accept(result, new Sample(seen, result.getRssi(), at, now, "ble_scan"));
             }
 
             @Override public void onBatchScanResults(List<ScanResult> results) {
@@ -162,6 +166,15 @@ final class BleCarTransport implements CarTransport {
 
     static String advertisedName(ScanResult result) {
         return result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
+    }
+
+    static VehicleBeaconVerifier.Verdict verifyGalaxyBeacon(VehicleBeaconVerifier verifier, ScanResult result,
+                                                            String address, String boundName, boolean bound) {
+        var record = result.getScanRecord();
+        return verifier.verifyGalaxy(address, result.getTimestampNanos(), boundName, advertisedName(result), bound,
+                record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.GEELY),
+                record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.COMPAT),
+                record == null ? null : record.getManufacturerSpecificData(VehicleBeaconVerifier.LEGACY));
     }
 
     boolean scanning() { return scanCallback != null; }
@@ -203,6 +216,7 @@ final class BleCarTransport implements CarTransport {
         }
         stopScanning();
         aclConnected = false;
+        scanTimestamps.clear();
     }
 
     @SuppressLint("MissingPermission")

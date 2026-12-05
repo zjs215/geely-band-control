@@ -7,6 +7,20 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class GalaxyKeyWakePolicyTest {
+    @Test public void unavailableAndBlockedWakeResultsBackOffForSixtySeconds() {
+        for (var failure : new GalaxyKeyWakePolicy.Result[]{GalaxyKeyWakePolicy.Result.UNAVAILABLE,
+                GalaxyKeyWakePolicy.Result.BLOCKED}) {
+            var backoff = new GalaxyKeyWakePolicy.Backoff();
+            assertFalse(backoff.canAttempt(false, 1_000L));
+            assertTrue(backoff.canAttempt(true, 1_000L));
+            backoff.record(1_000L, failure);
+            assertFalse(backoff.canAttempt(true, 60_999L));
+            assertTrue(backoff.canAttempt(true, 61_000L));
+            backoff.record(61_000L, failure);
+            backoff.reset();
+            assertTrue(backoff.canAttempt(true, 62_000L));
+        }
+    }
     @Test public void relaxesWakeThresholdAfterLongAbsence() {
         assertEquals(GalaxyKeyWakePolicy.NORMAL_WAKE_DBM,
                 GalaxyKeyWakePolicy.wakeThresholdDbm(100_000L, 200_000L));

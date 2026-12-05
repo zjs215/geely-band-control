@@ -214,6 +214,8 @@ public final class GarageApp extends Application {
     }
     boolean hasService() { return serviceRunning; }
     boolean phoneVisible() { return screenVisible; }
+    private long phoneForegroundRevision;
+    long phoneForegroundRevision() { return phoneForegroundRevision; }
     String lastResult() { return lastResult; }
     boolean voiceEnabled() { return voiceEnabled(ModuleRegistry.Voice.MI_HOME); }
     boolean voiceEnabled(ModuleRegistry.Voice source) { return modules.voiceEnabled(source, brand); }
@@ -230,6 +232,21 @@ public final class GarageApp extends Application {
     }
 
     boolean hideFromRecents() { return prefs.getBoolean(HIDE_FROM_RECENTS_KEY, false); }
+
+    boolean pauseKeyWhileCharging() { return prefs.getBoolean("bluetoothKey.pauseWhileCharging", true); }
+
+    void setPauseKeyWhileCharging(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.pauseWhileCharging", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+        lynkKey.recheckMonitoring();
+    }
+
+    boolean quickRelockEnabled() { return prefs.getBoolean("bluetoothKey.quickRelock", false); }
+
+    void setQuickRelockEnabled(boolean enabled) {
+        prefs.edit().putBoolean("bluetoothKey.quickRelock", enabled).apply();
+        if (carKey != null) carKey.recheckMonitoring();
+    }
 
     void setHideFromRecents(boolean hide) {
         prefs.edit().putBoolean(HIDE_FROM_RECENTS_KEY, hide).apply();
@@ -429,7 +446,7 @@ public final class GarageApp extends Application {
     }
 
     boolean needsNotificationListener() {
-        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications();
+        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications() || lynkKey.run() != null;
     }
 
     boolean usesGalaxyKeyNotifications() {
@@ -500,6 +517,7 @@ public final class GarageApp extends Application {
 
     void setScreen(boolean visible, Runnable observer) {
         boolean opening = visible && !screenVisible;
+        if (opening) phoneForegroundRevision++;
         screenVisible = visible;
         this.observer = observer;
         if (opening) link.discoverVela();

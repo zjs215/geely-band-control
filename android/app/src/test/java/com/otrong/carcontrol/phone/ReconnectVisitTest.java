@@ -10,7 +10,8 @@ import static org.junit.Assert.*;
 public class ReconnectVisitTest {
     private static final GalaxyUnlockProfiles.Choice PLAN = GalaxyUnlockProfiles.fallback(-70);
     private static final GalaxyProximityPolicy.Tuning LYNK =
-            new GalaxyProximityPolicy.Tuning(4_000, 3_000, 1_000, 2_500, 6_000, 3_500, 12_000, 3, -85);
+            new GalaxyProximityPolicy.Tuning(
+                    4_000, 3_000, 1_000, 2_500, 6_000, 3_500, 12_000, 3, -85, 0, 0, 0, 12_000, false);
 
     @Test public void ninetyTwoSecondsOfflineThenVerifiedRotationStartsOneFreshUnlockRequest() {
         for (var tuning : List.of(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED, LYNK)) {
@@ -84,12 +85,12 @@ public class ReconnectVisitTest {
         rig.engine.resetRangingWindow(rig.now);
         rig.now += 92_000;
         rig.engine.changeSampleSource();
-        assertNull(rig.engine.returnForAddressChange("original", "new"));
+        assertNull(rig.engine.returnForAddressChange("original", "new", true));
         rig.connected(-66, 5, true);
         assertNull(rig.proposal());
     }
 
-    @Test public void unverifiedOrInterruptedConnectionCannotKeepAnOpportunityAlive() {
+    @Test public void unverifiedConnectionCannotExtendTheConfirmationDeadline() {
         var late = new Visit(GalaxyProximityPolicy.Tuning.DEFAULT);
         late.depart();
         late.offline(92_000);
@@ -97,15 +98,35 @@ public class ReconnectVisitTest {
         late.connected(-60, 26, false);
         late.connected(-60, 5, true);
         assertNull(late.proposal());
+    }
 
-        var gap = new Visit(GalaxyProximityPolicy.Tuning.DEFAULT);
-        gap.depart();
-        gap.offline(92_000);
-        gap.reconnect();
-        gap.connected(-66, 1, true);
-        gap.now += 3_001;
-        gap.connected(-66, 5, true);
-        assertNull(gap.proposal());
+    @Test public void twoFourSecondGapsResetSamplesButRetainDeparture() {
+        var rig = new Visit(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        rig.depart();
+        rig.offline(92_000);
+        rig.reconnect();
+        rig.connected(-66, 2, true);
+        rig.now += 3_500L;
+        rig.connected(-66, 2, true);
+        rig.now += 3_500L;
+        rig.connected(-66, 2, true);
+        assertNull(rig.proposal());
+        rig.connected(-66, 1, true);
+        assertTrue(rig.proposal().reconnectedReturn());
+    }
+
+    @Test public void thirdLinkInterruptionEndsTheReturn() {
+        var rig = new Visit(GalaxyProximityPolicy.Tuning.VEHICLE_TUNED);
+        rig.depart();
+        rig.offline(92_000);
+        rig.reconnect();
+        for (int i = 0; i < 3; i++) {
+            rig.connected(-66, 1, true);
+            rig.offline(500);
+            rig.reconnect();
+        }
+        rig.connected(-66, 4, true);
+        assertNull(rig.proposal());
     }
 
     @Test public void requiresARealDepartureInTheSameSessionAndSelection() {
@@ -133,17 +154,28 @@ public class ReconnectVisitTest {
         assertNull(manual.proposal());
     }
 
-    @Test public void anUnrelatedBindingOrSecondRotationCannotInheritDeparture() {
+    @Test public void eachRotationNeedsVerificationAndLongDepartureSurvivesThreeRotations() {
         var rig = new Visit(GalaxyProximityPolicy.Tuning.DEFAULT);
         rig.depart();
         rig.offline(92_000);
-        assertNull(rig.engine.returnForAddressChange("other", "returned"));
+        assertNull(rig.engine.returnForAddressChange("other", "returned", true));
+        assertNull(rig.engine.returnForAddressChange("original", "returned", false));
         rig.rotate("original", "returned", false);
-        assertNull(rig.engine.returnForAddressChange("returned", "third"));
-        rig.engine.resetRanging(rig.now);
+        rig.rotate("returned", "third", false);
+        rig.rotate("third", "fourth", true);
         rig.reconnect();
         rig.connected(-66, 6, true);
-        assertNull(rig.proposal());
+        assertTrue(rig.proposal().reconnectedReturn());
+    }
+
+    @Test public void rotationCountIsBoundedAcrossEngineResets() {
+        var rig = new Visit(GalaxyProximityPolicy.Tuning.DEFAULT);
+        rig.depart();
+        rig.offline(92_000);
+        for (int i = 0; i < ReconnectVisit.MAX_ADDRESS_ROTATIONS; i++) {
+            rig.rotate(rig.address, "vehicle-" + i, true);
+        }
+        assertNull(rig.engine.returnForAddressChange(rig.address, "another", true));
     }
 
     @Test public void staleLockReadbackTimesOutAndCannotBeRevivedByALaterPush() {
@@ -203,7 +235,7 @@ public class ReconnectVisitTest {
         }
 
         void rotate(String old, String next, boolean restart) {
-            var visit = engine.returnForAddressChange(old, next);
+            var visit = engine.returnForAddressChange(old, next, true);
             assertNotNull(visit);
             if (restart) {
                 engine = new CarProximityEngine(tuning);
