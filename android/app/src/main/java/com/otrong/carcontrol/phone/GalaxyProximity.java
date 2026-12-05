@@ -27,6 +27,7 @@ final class GalaxyProximity {
     private static final String WAKE_OFFICIAL = "galaxyProximity.sharedWakeOfficial";
     private static final String LEGACY_WAKE_OFFICIAL = "galaxyProximity.wakeOfficial";
     private static final String POCKET_UNLOCK = "galaxyProximity.pocketUnlock";
+    private static final String MONITORING = "galaxyProximity.monitoring";
     private static long nextSession;
 
     record Binding(int cardId, String cardSignature, String address) {}
@@ -368,20 +369,22 @@ final class GalaxyProximity {
     SignatureState cardSignatureState(Binding selected, String providerIdentity) {
         if (!matchesAuthorizedCard(selected)) return SignatureState.CHANGED;
         String saved = selected.cardSignature();
-        if (providerIdentity == null || !saved.startsWith(providerIdentity + ":")) return SignatureState.CHANGED;
+        if (providerIdentity == null) return SignatureState.CHANGED;
+        String[] savedParts = saved.split(":");
+        String[] idParts = providerIdentity.split(":");
+        if (!saved.startsWith(providerIdentity + ":")
+                && (savedParts.length < 2 || idParts.length < 1 || !savedParts[0].equals(idParts[0]))) {
+            return SignatureState.CHANGED;
+        }
         String live = app.widgets.galaxyKeyCardSignature(providerIdentity);
         if (live.isEmpty()) return SignatureState.LOADING;
-        if (saved.equals(live)) return SignatureState.MATCHED;
-        // Tolerate legacy 4-segment signatures (version:updateTime:nightMask:hash) when night mask is omitted.
-        String[] savedParts = saved.split(":");
-        String[] liveParts = live.split(":");
-        if (savedParts.length == 4 && liveParts.length == 3
-                && savedParts[0].equals(liveParts[0])
-                && savedParts[1].equals(liveParts[1])
-                && savedParts[3].equals(liveParts[2])) {
-            return SignatureState.MATCHED;
-        }
-        return SignatureState.CHANGED;
+        return GalaxyWidgets.sameAppVersionAndCarImage(saved, live) ? SignatureState.MATCHED : SignatureState.CHANGED;
+    }
+
+    boolean wantsMonitoring() {
+        return supported() && binding != null && prefs.getBoolean(MONITORING, false)
+                && hasEnabledAction() && matchesAuthorizedCard(binding)
+                && GalaxyKeyScan.missingPermissions(app).length == 0;
     }
 
     String start(Activity activity) {
@@ -391,6 +394,7 @@ final class GalaxyProximity {
         if (!matchesCardSignature(binding)) return "请核对当前银河卡片、允许车控与车辆绑定";
         if (GalaxyKeyScan.missingPermissions(activity).length != 0) return "请先授予附近设备权限";
         session = ++nextSession;
+        prefs.edit().putBoolean(MONITORING, true).apply();
         try {
             activity.startForegroundService(new Intent(activity, GalaxyProximityService.class)
                     .putExtra(GalaxyProximityService.SESSION, session));
@@ -399,12 +403,46 @@ final class GalaxyProximity {
             app.galaxyProximityChanged();
             return status;
         } catch (RuntimeException unavailable) {
+            prefs.edit().putBoolean(MONITORING, false).apply();
             ended(session, "系统未能启动银河蓝牙监测");
             return status;
         }
     }
 
+    boolean resumeMonitoring() {
+        if (running() || !wantsMonitoring()) return false;
+        if (cardSignatureState(binding) == SignatureState.CHANGED) return false;
+        session = ++nextSession;
+        try {
+            app.startForegroundService(new Intent(app, GalaxyProximityService.class)
+                    .putExtra(GalaxyProximityService.SESSION, session));
+            status = "正在自动恢复监测";
+            scanState = ScanState.STARTING;
+            app.galaxyProximityChanged();
+            return true;
+        } catch (RuntimeException unavailable) {
+            ended(session, "等待系统允许恢复银河蓝牙监测");
+            return false;
+        }
+    }
+
+    long restoreStickySession() {
+        if (running()) return session;
+        if (!wantsMonitoring() || cardSignatureState(binding) == SignatureState.CHANGED) return 0L;
+        session = ++nextSession;
+        status = "正在恢复监测";
+        scanState = ScanState.STARTING;
+        app.galaxyProximityChanged();
+        return session;
+    }
+
+    void stopBySafety(long id, String reason) {
+        if (current(id)) prefs.edit().putBoolean(MONITORING, false).apply();
+        ended(id, reason);
+    }
+
     void stop() {
+        prefs.edit().putBoolean(MONITORING, false).apply();
         if (!running()) return;
         ended(session, "监测已暂停");
         app.stopService(new Intent(app, GalaxyProximityService.class));
@@ -413,7 +451,10 @@ final class GalaxyProximity {
     void revoke() {
         stop();
         clearAddressObservation();
-        if (binding == null) return;
+        if (binding == null) {
+            revokeSavedBinding(prefs, unlockProfiles);
+            return;
+        }
         binding = null;
         addresses = null;
         reviewedReturnPeers = null;
@@ -426,10 +467,10 @@ final class GalaxyProximity {
     }
 
     private static void revokeSavedBinding(SharedPreferences prefs, GalaxyUnlockProfiles profiles) {
-        if (!prefs.contains(CARD)) return;
+        if (!prefs.contains(CARD) && !prefs.contains(MONITORING)) return;
         prefs.edit().remove(CARD).remove(SIGNATURE).remove(DEVICE).remove(DEVICE_NAME).remove(CONFIRMED_ADDRESSES).remove(REVIEWED_RETURN_PEERS)
                 .remove(UNLOCK).remove(LOCK).remove(WAKE_OFFICIAL).remove(LEGACY_WAKE_OFFICIAL)
-                .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).apply();
+                .remove(GalaxyUnlockProfiles.LEGACY_DEFAULT_WAKE).remove(POCKET_UNLOCK).remove(MONITORING).apply();
         (profiles == null ? new GalaxyUnlockProfiles(prefs) : profiles).clearPocketUnlock();
     }
 

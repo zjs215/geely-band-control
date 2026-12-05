@@ -113,6 +113,14 @@ public final class LynkKeyLinkTest {
         assertEquals(LynkKeyAutomation.CardState.NEEDS_REVIEW, LynkKeyAutomation.CardState.compare(top, 12, "other-vehicle"));
         var loading = new LynkKeyAutomation.ReviewedWidget(12, "");
         assertEquals(LynkKeyAutomation.CardState.LOADING, LynkKeyAutomation.CardState.compare(loading, 12, "vehicle-image"));
+
+        var timestampOnlyUpdate = new LynkKeyAutomation.ReviewedWidget(12, "431:999999:car-hash");
+        assertEquals(LynkKeyAutomation.CardState.READY,
+                LynkKeyAutomation.CardState.compare(timestampOnlyUpdate, 12, "431:100000:car-hash"));
+        assertEquals(LynkKeyAutomation.CardState.NEEDS_REVIEW,
+                LynkKeyAutomation.CardState.compare(timestampOnlyUpdate, 12, "430:100000:car-hash"));
+        assertEquals(LynkKeyAutomation.CardState.NEEDS_REVIEW,
+                LynkKeyAutomation.CardState.compare(timestampOnlyUpdate, 12, "431:100000:other-car"));
     }
 
     @Test public void upgradeReusesReviewedAddressesOnlyForAnAcceptedSavedName() {

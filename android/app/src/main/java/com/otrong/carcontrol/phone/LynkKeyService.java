@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -54,6 +55,15 @@ public final class LynkKeyService extends Service {
     private long broadcastDistanceSampleAt = -1L;
     private long lastBroadcastUi = -1;
     private boolean screenOn = true;
+    private boolean observingBtState;
+    private final BroadcastReceiver btStateChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+            int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+            if (state == BluetoothAdapter.STATE_ON && broadcast != null) broadcast.resetStaleRestarts();
+            if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
+        }
+    };
     private boolean observingClock;
     private final BroadcastReceiver clockChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -104,21 +114,34 @@ public final class LynkKeyService extends Service {
             return START_NOT_STICKY;
         }
         var selected = app.lynkKey.run();
-        long request = intent == null ? -1 : intent.getLongExtra(LynkKeyAutomation.RUN_ID, -1);
+        if (intent == null) {
+            selected = app.lynkKey.restoreStickyRun();
+            if (selected == null) {
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            if (startMonitoring(selected)) tick();
+            return START_STICKY;
+        }
+        long request = intent.getLongExtra(LynkKeyAutomation.RUN_ID, -1);
+        if (STOP.equals(intent.getAction())) {
+            if (selected != null && request == selected.id() && app.lynkKey.current(selected)) {
+                app.lynkKey.stop();
+            } else if (run == null) {
+                stopSelf(startId);
+            }
+            return START_NOT_STICKY;
+        }
         if (selected == null || request != selected.id() || !app.lynkKey.current(selected)) {
             if (run == null) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (STOP.equals(intent.getAction())) {
-            stop("领克钥匙监测已停止");
-            return START_NOT_STICKY;
-        }
         if (run == selected) {
             if (WINDOW.equals(intent.getAction())) scheduleNow();
-            return START_NOT_STICKY;
+            return START_STICKY;
         }
         if (startMonitoring(selected)) tick();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.S)
@@ -180,6 +203,14 @@ public final class LynkKeyService extends Service {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(clockChanged, clockFilter, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(clockChanged, clockFilter);
             observingClock = true;
+            var btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            String senderPermission = android.Manifest.permission.BLUETOOTH_PRIVILEGED;
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(btStateChanged, btFilter, senderPermission, main, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(btStateChanged, btFilter, senderPermission, main);
+            }
+            observingBtState = true;
             app.lynkKey.setMonitorObserver(this::scheduleNow);
             transport.observeConnection(this, run.address(), connected -> {
                 if (!app.lynkKey.current(selected)) return;
@@ -668,6 +699,7 @@ public final class LynkKeyService extends Service {
         reportAction(action, result);
         if ((proposal.pocketUnlock() || proposal.pocketResume() || proposal.pocketDeparture() || proposal.lateConnection())
                 && "unknown".equals(result.state())) {
+            app.lynkKey.clearMonitoringIntent();
             stop("自动控锁结果未知，请核对实车后重新开始监测");
         }
     }
@@ -897,6 +929,10 @@ public final class LynkKeyService extends Service {
         if (observingClock) {
             unregisterReceiver(clockChanged);
             observingClock = false;
+        }
+        if (observingBtState) {
+            unregisterReceiver(btStateChanged);
+            observingBtState = false;
         }
         if (officialWake != null) officialWake.cancel();
         if (location != null) location.stop();
