@@ -267,8 +267,13 @@ final class GalaxyProximity {
         }
         boolean officialConfirmsAddress = app.voiceListenerConnected()
                 && app.galaxyKeyNotifications.identifies(peer.address(), System.currentTimeMillis());
+        boolean matchesVehicleBeacon = peer.address().equalsIgnoreCase(advertisedNamedAddress);
         boolean knownAddress = addresses.canRestore(peer, savedDeviceName(), officialConfirmsAddress);
         boolean sameName = peer.matchesFullVehicleName(savedDeviceName());
+        if (!officialConfirmsAddress && !matchesVehicleBeacon) {
+            return new AddressCheck("等待核对新地址的本车广播，或在「自动车锁方案」中核对车机",
+                    GalaxyKeyAcl.GattState.ABSENT);
+        }
         if (!knownAddress && !sameName) {
             if (hasSystemBond(selected.address())) {
                 return new AddressCheck("发现唯一吉利车机，正在核对原配对连接", GalaxyKeyAcl.GattState.ABSENT, peer.address(), false);

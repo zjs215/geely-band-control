@@ -8,7 +8,8 @@ final class GalaxyKeyBondProbe {
     private boolean encrypted;
     private long nextAllowedAt;
 
-    void observe(String address) {
+    void observe(String address, boolean matchesVehicleBeacon) {
+        if (!matchesVehicleBeacon) address = "";
         if (!candidate.equals(address)) {
             candidate = address;
             attempted = false;

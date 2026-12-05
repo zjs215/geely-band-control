@@ -64,7 +64,10 @@ public final class LynkKeyService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
-            if (state == BluetoothAdapter.STATE_ON && broadcast != null) broadcast.resetStaleRestarts();
+            if (state == BluetoothAdapter.STATE_ON) {
+                if (broadcast != null) broadcast.resetStaleRestarts();
+                MiHomeNotificationListener.recoverIfNeeded(app);
+            }
             if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) scheduleNow();
         }
     };
@@ -74,6 +77,7 @@ public final class LynkKeyService extends Service {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
                 screenOn = true;
+                MiHomeNotificationListener.recoverIfNeeded(app);
                 pocket.reset();
                 engine.updatePocketCover(-1L);
                 if (broadcast != null) broadcast.resetStaleRestarts();
@@ -644,6 +648,7 @@ public final class LynkKeyService extends Service {
     }
 
     private void evaluateProposal(GalaxyProximityPolicy.Proposal proposal, long now) {
+        MiHomeNotificationListener.recoverIfNeeded(app);
         var card = app.lynkKey.cardState();
         if (awaitingSameCardRefresh(card)) {
             engine.setWaitingReason(proposal.reconnectedReturn() ? "已确认靠近，等待官方锁态" : "等待领克小组件同步车况");

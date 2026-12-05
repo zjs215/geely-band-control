@@ -18,7 +18,9 @@ public final class KeyMonitorRestartReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || Intent.ACTION_USER_UNLOCKED.equals(action)
                 || BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
-            ((GarageApp) context.getApplicationContext()).tryResumeKeyMonitoring();
+            GarageApp app = (GarageApp) context.getApplicationContext();
+            app.tryResumeKeyMonitoring();
+            MiHomeNotificationListener.recoverIfNeeded(app);
         }
     }
 }

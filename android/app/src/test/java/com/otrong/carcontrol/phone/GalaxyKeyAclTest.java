@@ -9,19 +9,21 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class GalaxyKeyAclTest {
-    @Test public void unknownConnectedPeerAllowsOneBondCheckButNeverSuppliesEncryptionEvidence() {
+    @Test public void onlyIdentifiedBroadcastCanClaimOneBondCheckWithoutSupplyingEncryptionEvidence() {
         var probe = new GalaxyKeyBondProbe();
         assertFalse(probe.claim(1_000));
-        probe.observe("new-one");
+        probe.observe("neighbor", false);
+        assertFalse(probe.claim(1_000));
+        probe.observe("new-one", true);
         assertTrue(probe.claim(1_000));
         assertFalse(probe.verified());
-        probe.observe("new-one");
+        probe.observe("new-one", true);
         assertFalse(probe.claim(90_000));
-        probe.observe("");
+        probe.observe("", false);
         assertFalse(probe.claim(90_000));
-        probe.observe("new-two");
+        probe.observe("new-two", true);
         assertTrue(probe.claim(90_000));
-        probe.observe("new-three");
+        probe.observe("new-three", true);
         assertFalse(probe.claim(90_010));
         probe.encryptionChanged(true);
         assertTrue(probe.verified());

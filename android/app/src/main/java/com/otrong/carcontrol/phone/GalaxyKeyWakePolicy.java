@@ -6,10 +6,26 @@ final class GalaxyKeyWakePolicy {
     static final int LONG_ABSENCE_WAKE_DBM = -102;
     static final long LONG_ABSENCE_MS = 5 * 60 * 1000L;
     static final long MIN_RETRY_GAP_MS = 5_000L;
+    static final long FAILURE_COOLDOWN_MS = 60_000L;
     static final long MAX_INTERACTIVE_AD_AGE_MS = 30_000L;
     static final long ACL_AUTH_GRACE_MS = 1_500L;
 
     private GalaxyKeyWakePolicy() {}
+
+    enum Result { STARTED, UNAVAILABLE, BLOCKED }
+
+    static final class Backoff {
+        private long retryAt;
+
+        boolean ready(long now) { return now >= retryAt; }
+        boolean canAttempt(boolean packageAvailable, long now) { return packageAvailable && ready(now); }
+
+        void record(long now, Result result) {
+            retryAt = result == Result.STARTED ? 0L : now + FAILURE_COOLDOWN_MS;
+        }
+
+        void reset() { retryAt = 0L; }
+    }
 
     static int wakeThresholdDbm(long lastVehicleActivityAtMs, long nowMs) {
         boolean longAbsence = lastVehicleActivityAtMs <= 0L

@@ -214,6 +214,8 @@ public final class GarageApp extends Application {
     }
     boolean hasService() { return serviceRunning; }
     boolean phoneVisible() { return screenVisible; }
+    private long phoneForegroundRevision;
+    long phoneForegroundRevision() { return phoneForegroundRevision; }
     String lastResult() { return lastResult; }
     boolean voiceEnabled() { return voiceEnabled(ModuleRegistry.Voice.MI_HOME); }
     boolean voiceEnabled(ModuleRegistry.Voice source) { return modules.voiceEnabled(source, brand); }
@@ -437,7 +439,7 @@ public final class GarageApp extends Application {
     }
 
     boolean needsNotificationListener() {
-        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications();
+        return voiceEnabled() || oppoEnabled() || usesGalaxyKeyNotifications() || lynkKey.run() != null;
     }
 
     boolean usesGalaxyKeyNotifications() {
@@ -508,6 +510,7 @@ public final class GarageApp extends Application {
 
     void setScreen(boolean visible, Runnable observer) {
         boolean opening = visible && !screenVisible;
+        if (opening) phoneForegroundRevision++;
         screenVisible = visible;
         this.observer = observer;
         if (opening) link.discoverVela();

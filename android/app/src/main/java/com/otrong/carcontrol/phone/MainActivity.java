@@ -668,6 +668,7 @@ public final class MainActivity extends Activity {
         add(background, buildHideFromRecentsSetting(), 8);
         batteryStatus = addSettingsRow(background, "省电策略设置", "", this::showBatteryGuide);
         lockGuideStatus = addSettingsRow(background, "应用锁定引导", "", this::showLockGuide);
+        addSettingsRow(background, "通知监听保活", "后台回收或通知读取失效时检查", this::showNotificationKeepAliveGuide);
         return page;
     }
 
@@ -1651,6 +1652,18 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("返回", null)
                 .setNeutralButton("电池优化列表", (dialog, which) -> openBatteryOptimizationSettings())
                 .setPositiveButton("打开应用信息", (dialog, which) -> openApplicationSettings())
+                .show();
+    }
+
+    private void showNotificationKeepAliveGuide() {
+        dialogs.builder().setTitle("通知监听保活")
+                .setMessage("在通知使用权中授予口袋车控读取权限。若已经开启但仍提示读取失效，可关闭后重新开启。"
+                        + "\n\n澎湃 OS、OriginOS、ColorOS 和 MagicOS 的入口会随型号变化。"
+                        + "在系统设置搜索「自启动」「应用启动管理」或「允许后台活动」，允许口袋车控后台运行。"
+                        + "再在应用信息的电池设置选择「无限制」或同类选项。")
+                .setNegativeButton("返回", null)
+                .setNeutralButton("打开应用信息", (dialog, which) -> openApplicationSettings())
+                .setPositiveButton("通知使用权", (dialog, which) -> openNotificationAccess())
                 .show();
     }
 

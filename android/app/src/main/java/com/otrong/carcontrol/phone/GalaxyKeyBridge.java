@@ -5,6 +5,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.IBinder;
 
 /**
@@ -12,6 +14,7 @@ import android.os.IBinder;
  * Passes freshly scanned vehicle ScanResult to MiuiService to wake the official BLE key link.
  */
 final class GalaxyKeyBridge {
+    record WakeAttempt(boolean started, GalaxyKeyWakePolicy.Result result) {}
     private static final String DK_BG_SERVICE_CLASS = "com.geely.digitalkey.service.DigitalKeyBgService";
     private static final String MIUI_SERVICE_CLASS = "com.geely.digitalkey.service.MiuiService";
     private static final String ACTION_DK_START = "com.geely.digitalkey.service.ACTION_START";
@@ -38,13 +41,16 @@ final class GalaxyKeyBridge {
 
     private GalaxyKeyBridge() {}
 
-    static synchronized void bindKeepAlive(Context context) {
-        if (context == null || bindRegistered) return;
+    private static synchronized GalaxyKeyWakePolicy.Result bindKeepAlive(Context context) {
+        if (bindRegistered) return GalaxyKeyWakePolicy.Result.STARTED;
         Context appContext = context.getApplicationContext();
         String pkg = BrandConfig.GALAXY.packageName;
         try {
             Intent intent = new Intent(ACTION_DK_START);
             intent.setComponent(new ComponentName(pkg, DK_BG_SERVICE_CLASS));
+            if (appContext.getPackageManager().resolveService(intent, 0) == null) {
+                return GalaxyKeyWakePolicy.Result.UNAVAILABLE;
+            }
             bindRegistered = appContext.bindService(intent, KEEP_ALIVE, Context.BIND_AUTO_CREATE);
             if (bindRegistered) boundContext = appContext;
         } catch (SecurityException | IllegalStateException | IllegalArgumentException ignored) {
@@ -52,6 +58,7 @@ final class GalaxyKeyBridge {
             connected = false;
             boundContext = null;
         }
+        return bindRegistered ? GalaxyKeyWakePolicy.Result.STARTED : GalaxyKeyWakePolicy.Result.BLOCKED;
     }
 
     static synchronized void unbindKeepAlive(Context context) {
@@ -68,14 +75,23 @@ final class GalaxyKeyBridge {
         }
     }
 
-    static boolean wakeOfficialService(Context context, ScanResult scanResult) {
-        if (context == null || scanResult == null) return false;
-        bindKeepAlive(context);
-        ComponentName service = new ComponentName(BrandConfig.GALAXY.packageName, MIUI_SERVICE_CLASS);
-        boolean started = MiuiKeyService.start(context, service, ACTION_MIUI_GALAXY, scanResult);
-        if (!started) {
-            started = MiuiKeyService.start(context, service, ACTION_MIUI_CONSUMER, scanResult);
+    static boolean officialAppAvailable(Context context, String packageName) {
+        try {
+            var info = context.getPackageManager().getApplicationInfo(packageName, 0);
+            return info.enabled && (info.flags & ApplicationInfo.FLAG_SUSPENDED) == 0;
+        } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return false;
         }
-        return started;
+    }
+
+    static WakeAttempt wakeOfficialService(Context context, ScanResult scanResult) {
+        var binding = bindKeepAlive(context);
+        ComponentName service = new ComponentName(BrandConfig.GALAXY.packageName, MIUI_SERVICE_CLASS);
+        var result = MiuiKeyService.start(context, service, ACTION_MIUI_GALAXY, scanResult);
+        if (result != GalaxyKeyWakePolicy.Result.STARTED) {
+            result = MiuiKeyService.start(context, service, ACTION_MIUI_CONSUMER, scanResult);
+        }
+        return new WakeAttempt(result == GalaxyKeyWakePolicy.Result.STARTED,
+                result == GalaxyKeyWakePolicy.Result.STARTED ? binding : result);
     }
 }
