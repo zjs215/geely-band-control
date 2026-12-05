@@ -445,6 +445,45 @@ public final class CarProximityEngineTest {
         assertNull(engine.nextProposal(12_000));
     }
 
+    @Test public void requestsPreRefreshOnlyWhenApproachingUnlockOrRecheckingReconnect() {
+        var profile = GalaxyUnlockProfiles.fallback(-70);
+        var engine = new CarProximityEngine();
+        engine.syncSettings(1, 1_000);
+        engine.syncUnlockSelection(1);
+        engine.setAclConnected(true, 1_000);
+        samples(engine, profile, -92, 1_000, 10_000);
+        assertEquals(GalaxyProximityPolicy.Visit.AWAY, engine.activePolicy(ControlDirection.UNLOCK).visit());
+        assertFalse(engine.shouldPreRefreshForUnlock(10_000));
+
+        // Crossing into NEAR while dwell/samples are still gathering enables pre-refresh.
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -60, 11_000, 11_000, "ble_scan"),
+                true, true, () -> profile));
+        assertTrue(engine.recordSample(new CarTransport.Sample("bound", -60, 11_500, 11_500, "ble_scan"),
+                true, true, () -> profile));
+        assertNull(engine.nextProposal(11_500));
+        assertTrue(engine.shouldPreRefreshForUnlock(11_500));
+
+        // Disconnecting after confirmed far and reconnecting immediately triggers pre-refresh on first verified sample.
+        var reconnect = new CarProximityEngine();
+        reconnect.syncSettings(1, 1_000);
+        reconnect.syncUnlockSelection(1);
+        reconnect.setAclConnected(true, 1_000);
+        samples(reconnect, profile, -92, 1_000, 10_000);
+        reconnect.setAclConnected(false, 11_000);
+        reconnect.resetRangingAfterDisconnect(11_000);
+        assertFalse(reconnect.shouldPreRefreshForUnlock(11_000));
+        reconnect.setAclConnected(true, 20_000);
+        reconnect.resetDistanceEvidence();
+        var s = new CarTransport.Sample("bound", -62, 20_500, 20_500, "connection");
+        assertTrue(reconnect.recordSample(s, true, true, true, () -> profile));
+        reconnect.offerLateConnectionUnlock(s, profile, () -> true);
+        assertTrue(reconnect.shouldPreRefreshForUnlock(20_500));
+
+        var proposal = new GalaxyProximityPolicy.Proposal(ControlDirection.UNLOCK, 21_500L);
+        reconnect.recordStaleUnlockFallback(proposal);
+        assertTrue(reconnect.recentTransitions().stream().anyMatch(t -> "STALE_FALLBACK".equals(t.toState())));
+    }
+
     private static void approachSamples(CarProximityEngine engine, GalaxyUnlockProfiles.Choice profile,
                                         boolean connection, int... readings) {
         approachSamples(engine, profile, 1_000, connection, readings);

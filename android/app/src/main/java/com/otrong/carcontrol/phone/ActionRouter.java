@@ -473,16 +473,19 @@ final class ActionRouter {
         if (!app.lynkKey.matchesWidget() || !(app.widgets instanceof LynkWidgets widgets)) {
             return new DispatchResult("blocked", "顶部小组件或授权已变化，请重新核对本车");
         }
-        boolean allowStaleLock = allowStaleForLock && direction == ControlDirection.LOCK && !requireConfirmedLock;
-        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), allowStaleLock);
+        ControlDirection staleDirection = allowStaleForLock
+                && (direction == ControlDirection.LOCK && !requireConfirmedLock
+                        || direction == ControlDirection.UNLOCK)
+                ? direction : null;
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection);
         if (check.needsRefresh()) return new DispatchResult("readback", check.reason());
-        if (!allowStaleLock && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
+        if (staleDirection == null && minimumLockObservedAt > 0L && check.observedAt() < minimumLockObservedAt) {
             return new DispatchResult("readback", "等待连上本车后的官方锁态");
         }
         Dispatch last = lastLynkAutoDispatch;
         if (last != null && check.target() != null && check.target().cardId() == last.cardId()
                 && !check.newerThan(last.widgetRevision(), last.dispatchedWall())) {
-            if (!allowStaleLock || System.currentTimeMillis() - last.dispatchedWall() < 45_000L) {
+            if (staleDirection == null || System.currentTimeMillis() - last.dispatchedWall() < 45_000L) {
                 return new DispatchResult("readback", "等待上次自动车锁操作之后的新车况");
             }
         }
@@ -497,7 +500,7 @@ final class ActionRouter {
         }
         var result = dispatchControl(new AuthorizedTarget(LegacyEntry.LYNK_PROXIMITY, null, check.action(),
                 check.target(), LynkConfirmation.forLockDirection(direction), null, direction, canConfirm,
-                allowStaleLock, allowDisconnectGrace && direction == ControlDirection.LOCK));
+                staleDirection != null, allowDisconnectGrace && direction == ControlDirection.LOCK));
         if ("dispatched".equals(result.state())) nextLynkKeyActionAt = SystemClock.elapsedRealtime() + 2_000L;
         return result;
     }
@@ -532,7 +535,7 @@ final class ActionRouter {
             return new ProximityLockCheck(null, notice, "", false);
         }
         GalaxyWidgets.PhoneLockCheck evidence = app.widgets.checkGalaxyPhoneLock(
-                now, allowStaleForLock && direction == ControlDirection.LOCK);
+                now, allowStaleForLock ? direction : null);
         if (evidence.target() != null && !proximity.matchesCardSignature(selected)) {
             return new ProximityLockCheck("车辆图或官方 App 版本已变化，请重新核对绑定");
         }
@@ -725,9 +728,8 @@ final class ActionRouter {
                 || authorized.allowDisconnectLock() && authorized.proximityDirection() == ControlDirection.LOCK
                         && app.lynkKey.readyForDisconnectLock(run);
         if (!connected) return false;
-        boolean allowStaleLock = authorized.allowStaleLock()
-                && authorized.proximityDirection() == ControlDirection.LOCK;
-        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), allowStaleLock);
+        ControlDirection staleDirection = authorized.allowStaleLock() ? authorized.proximityDirection() : null;
+        var check = widgets.checkAutomaticLock(System.currentTimeMillis(), staleDirection);
         return check.direction() == authorized.proximityDirection() && check.action() == authorized.action()
                 && authorized.target().equals(check.target());
     }
