@@ -46,7 +46,9 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
 
     CarKeyConnections(State state) { this(state, List.of()); }
 
-    boolean includes(String address) { return peers.stream().anyMatch(peer -> peer.address().equals(address)); }
+    boolean includes(String address) {
+        return address != null && peers.stream().anyMatch(peer -> peer.address().equalsIgnoreCase(address));
+    }
 
     Candidate candidate(GalaxyKeyPeer.Names names) {
         if (state != State.READY) return new Candidate(state, null);
@@ -83,7 +85,8 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
             List<GalaxyKeyPeer> peers = new ArrayList<>();
             for (BluetoothDevice device : devices) {
                 if (device != null && BluetoothAdapter.checkBluetoothAddress(device.getAddress())) {
-                    peers.add(new GalaxyKeyPeer(device.getAddress(), device.getName(), device.getType() == BluetoothDevice.DEVICE_TYPE_LE));
+                    peers.add(new GalaxyKeyPeer(device.getAddress(), device.getName(),
+                            isGattCompatibleType(device.getType())));
                 }
             }
             return peers.isEmpty() ? new CarKeyConnections(State.NO_USABLE_ADDRESS) : new CarKeyConnections(State.READY, peers);
@@ -92,5 +95,10 @@ record CarKeyConnections(State state, List<GalaxyKeyPeer> peers) {
         } catch (IllegalArgumentException | IllegalStateException unavailable) {
             return new CarKeyConnections(State.UNAVAILABLE);
         }
+    }
+
+    /** Any peer returned by GATT / GATT_SERVER profiles is connectable over LE unless explicitly classic-only. */
+    static boolean isGattCompatibleType(int deviceType) {
+        return deviceType != BluetoothDevice.DEVICE_TYPE_CLASSIC;
     }
 }

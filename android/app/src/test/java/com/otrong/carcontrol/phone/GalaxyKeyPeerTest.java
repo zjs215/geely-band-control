@@ -88,4 +88,42 @@ public final class GalaxyKeyPeerTest {
         assertFalse(new GalaxyKeyPeer(CAR, "GeelyVehicle948", false).matchesFullVehicleName("GeelyVehicle948"));
     }
 
+    @Test public void acceptsGattTypesExceptClassicOnly() {
+        assertTrue(CarKeyConnections.isGattCompatibleType(android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE));
+        assertTrue(CarKeyConnections.isGattCompatibleType(android.bluetooth.BluetoothDevice.DEVICE_TYPE_UNKNOWN));
+        assertTrue(CarKeyConnections.isGattCompatibleType(android.bluetooth.BluetoothDevice.DEVICE_TYPE_DUAL));
+        assertFalse(CarKeyConnections.isGattCompatibleType(android.bluetooth.BluetoothDevice.DEVICE_TYPE_CLASSIC));
+    }
+
+    @Test public void promotesConnectedUnnamedOrGenericPeerMatchingAdvertisedVehicleName() {
+        String rotated = "64:F8:E7:55:F4:6D";
+        String savedName = "GeelyVehicle464";
+
+        // Case 1: unbonded peer appears in GATT snapshot without a cached OS name.
+        var unnamedSnapshot = new CarKeyConnections(CarKeyConnections.State.READY,
+                List.of(new GalaxyKeyPeer(rotated, null, true)));
+        var promotedFromSnapshot = GalaxyProximity.resolveConnectedAdvertisedPeer(
+                unnamedSnapshot, null, CAR, savedName, rotated, addr -> false);
+        assertEquals(new GalaxyKeyPeer(rotated, savedName, true), promotedFromSnapshot);
+
+        // Case 2: GATT snapshot omits peer, but connection state reports the rotated address connected.
+        var emptySnapshot = new CarKeyConnections(CarKeyConnections.State.NO_GATT_CONNECTION);
+        var promotedFromState = GalaxyProximity.resolveConnectedAdvertisedPeer(
+                emptySnapshot, null, CAR, savedName, rotated, rotated::equalsIgnoreCase);
+        assertEquals(new GalaxyKeyPeer(rotated, savedName, true), promotedFromState);
+
+        // Case 3: cached generic GeelyAuto name on the same rotated MAC promotes to saved full suffix.
+        var genericPeer = new GalaxyKeyPeer(rotated, "GeelyAuto", true);
+        assertEquals(new GalaxyKeyPeer(rotated, savedName, true),
+                GalaxyProximity.resolveConnectedAdvertisedPeer(
+                        emptySnapshot, genericPeer, CAR, savedName, rotated, addr -> false));
+
+        // Case 4: unconnected nearby broadcast or different connected vehicle must not be promoted.
+        assertEquals(null, GalaxyProximity.resolveConnectedAdvertisedPeer(
+                emptySnapshot, null, CAR, savedName, rotated, addr -> false));
+        var otherCar = new GalaxyKeyPeer(OTHER_CAR, "GeelyVehicle999", true);
+        assertEquals(otherCar, GalaxyProximity.resolveConnectedAdvertisedPeer(
+                emptySnapshot, otherCar, CAR, savedName, rotated, addr -> true));
+    }
+
 }
